@@ -153,7 +153,7 @@ class MainActivity : AppCompatActivity() {
     private val modeViews = mutableListOf<TextView>()
 
     // 只放四个原生锚点：超广 0.66x / 主摄 1x / 长焦 3.05x / 潜望 5.73x
-    private val zoomChips = listOf(0.6f, 1f, 3f, 6f)
+    private val zoomChips = listOf(0.6f, 1f, 2f, 3f, 6f)
     private val zoomViews = mutableListOf<TextView>()
 
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -622,69 +622,18 @@ class MainActivity : AppCompatActivity() {
     private fun applyZoom(ratio: Float) {
         val target = ratio.coerceIn(zoomMin, zoomMax)
         val cam = if (appliedZoom > 0f) appliedZoom else target
-        val continuous = (android.os.SystemClock.uptimeMillis() - lastZoomCallAt) < 200L
-        lastZoomCallAt = android.os.SystemClock.uptimeMillis()
         currentZoom = target
         refreshZoomChips()
-        // 先摘掉引用再 cancel，否则旧动画的 onAnimationEnd 会被当成"这条动画跑完"而提前提交变焦
+        // 点按即切：不跑放大/缩小动画，构图立刻到目标
         val oldAnim = zoomAnim
         zoomAnim = null
         oldAnim?.cancel()
         rampToken++
         binding.root.removeCallbacks(camZoomCommit)
         binding.root.removeCallbacks(camZoomRamp)
+        renderer.previewZoom = (target / cam).coerceAtLeast(1f)
         pendingCamZoom = target
-
-        if (target >= cam) {
-            // 放大：裁切从当前构图平滑放大到目标构图，动画走完再换镜头（换镜前后构图一致，不跳）
-            val to = (target / cam).coerceAtLeast(1f)
-            if (continuous) {
-                renderer.previewZoom = to
-                binding.root.postDelayed(camZoomCommit, 110)
-            } else {
-                val from = renderer.previewZoom.coerceAtLeast(1f)
-                zoomAnim = android.animation.ValueAnimator.ofFloat(from, to).apply {
-                    duration = 240
-                    interpolator = android.view.animation.DecelerateInterpolator()
-                    addUpdateListener { renderer.previewZoom = it.animatedValue as Float }
-                    addListener(object : android.animation.AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: android.animation.Animator) {
-                            // 只有"当前这一条"动画正常跑完才提交相机变焦；被新操作 cancel 的旧动画不能抢跑
-                            if (animation !== zoomAnim) return
-                            binding.root.postDelayed(camZoomCommit, 30)
-                        }
-                    })
-                    start()
-                }
-            }
-        } else {
-            // 缩小：GPU 裁不出比全画幅更宽的画面，就在当前镜头上分步收拢，收完再落档换镜头
-            val from = cam
-            renderer.previewZoom = 1f
-            val steps = 6
-            val token = ++rampToken
-            camZoomRamp = Runnable {
-                val span = from - target
-                var i = 0
-                val step = object : Runnable {
-                    override fun run() {
-                        if (token != rampToken) return          // 已被新的变焦操作取代，立刻停手
-                        i++
-                        val r = (from - span * i / steps).coerceAtLeast(target)
-                        appliedZoom = r
-                        engine?.setZoom(r)
-                        if (i < steps) binding.root.postDelayed(this, 26)
-                        else {
-                            bridgeTarget = target
-                            bridgeArmedAt = android.os.SystemClock.uptimeMillis()
-                            bridgeActive = true
-                        }
-                    }
-                }
-                binding.root.postDelayed(step, 0)
-            }
-            binding.root.postDelayed(camZoomRamp, if (continuous) 0 else 20)
-        }
+        binding.root.postDelayed(camZoomCommit, 50)
     }
 
     private val camZoomCommit = Runnable {
@@ -717,7 +666,7 @@ class MainActivity : AppCompatActivity() {
                 zoomAnim = null
                 oldAnim?.cancel()
                 zoomAnim = android.animation.ValueAnimator.ofFloat(cur, 1f).apply {
-                    duration = 130
+                    duration = 90
                     interpolator = android.view.animation.DecelerateInterpolator()
                     addUpdateListener { renderer.previewZoom = it.animatedValue as Float }
                     start()
