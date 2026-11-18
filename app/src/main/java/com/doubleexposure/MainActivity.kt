@@ -70,6 +70,10 @@ class MainActivity : AppCompatActivity() {
     private var lastShotExif: com.doubleexposure.util.ImageSaver.ExifData? = null
     @Volatile private var lastLat: Double? = null
     @Volatile private var lastLon: Double? = null
+    // 方案 A 布局节奏：纵向间距统一 70px，左右边距统一 66px（1080px 宽屏实测值）
+    private val GAP_PX = 70
+    private val EDGE_PX = 66
+
     private var hasFlashUnit = false
 
     private var isFrontCamera = false
@@ -350,19 +354,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
-        // 底部上移用真实布局实现（不用 translation，避免触摸命中错位）
-        // 程度条：上边距减少 35px（累计上移 35px）
+        // 统一间距方案 A：纵向间距 GAP_PX、左右边距 EDGE_PX 全模块一致
         (binding.alphaPanel.layoutParams as ConstraintLayout.LayoutParams).also { lp ->
-            lp.topMargin = lp.topMargin - 35
+            lp.topMargin = GAP_PX
             binding.alphaPanel.layoutParams = lp
         }
-        // 模式行与快门·相册·翻转的上移 55px 在 setupInsets() 里通过增大底部内边距实现
-        // 模式行在「程度条」与「快门组」之间的空隙里垂直居中：文本整体下移 4px（上内边距+4、下内边距-4，行高不变）
+        // 模式文字块：底部内边距 41px，使「程度条→文字」「文字→快门组」两段间隙都等于 GAP_PX
         binding.modeScroll.setPadding(
             binding.modeScroll.paddingLeft,
-            binding.modeScroll.paddingTop + 4,
+            0,
             binding.modeScroll.paddingRight,
-            binding.modeScroll.paddingBottom - 4
+            41
         )
 
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
@@ -418,12 +420,12 @@ class MainActivity : AppCompatActivity() {
                 binding.topBar.paddingRight,
                 binding.topBar.paddingBottom
             )
-            // +55px：模式行与快门组整体上移 55px（真实布局偏移，触摸不受影响）
+            // 底层面板：左右 EDGE_PX、上 GAP_PX、下（系统栏 + GAP_PX）
             binding.bottomPanel.setPadding(
-                binding.bottomPanel.paddingLeft,
-                binding.bottomPanel.paddingTop,
-                binding.bottomPanel.paddingRight,
-                bars.bottom + dp(38) + 55
+                EDGE_PX,
+                GAP_PX,
+                EDGE_PX,
+                bars.bottom + GAP_PX
             )
             insets
         }
