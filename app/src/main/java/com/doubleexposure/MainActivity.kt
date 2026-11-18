@@ -70,9 +70,11 @@ class MainActivity : AppCompatActivity() {
     private var lastShotExif: com.doubleexposure.util.ImageSaver.ExifData? = null
     @Volatile private var lastLat: Double? = null
     @Volatile private var lastLon: Double? = null
-    // 方案 A 布局节奏：纵向间距统一 70px，左右边距统一 66px（1080px 宽屏实测值）
-    private val GAP_PX = 70
+    // 布局节奏：左右边距统一 66px；底部三块整体上移并收紧纵向间距
     private val EDGE_PX = 66
+    private val STRIP_GAP = 58   // 取景框 → 程度条
+    private val INNER_GAP = 58   // 程度条 → 模式文字 / 模式文字 → 快门组
+    private val BOTTOM_GAP = 100 // 快门组 → 屏幕底
 
     private var hasFlashUnit = false
 
@@ -356,15 +358,15 @@ class MainActivity : AppCompatActivity() {
         binding.btnRatio.setOnClickListener { cycleRatio() }
         // 统一间距方案 A：纵向间距 GAP_PX、左右边距 EDGE_PX 全模块一致
         (binding.alphaPanel.layoutParams as ConstraintLayout.LayoutParams).also { lp ->
-            lp.topMargin = GAP_PX
+            lp.topMargin = STRIP_GAP
             binding.alphaPanel.layoutParams = lp
         }
-        // 模式文字块：底部内边距 41px，使「程度条→文字」「文字→快门组」两段间隙都等于 GAP_PX
+        // 模式文字块：底部内边距 31px，使「程度条→文字」「文字→快门组」两段间隙都等于 GAP_PX
         binding.modeScroll.setPadding(
             binding.modeScroll.paddingLeft,
             0,
             binding.modeScroll.paddingRight,
-            41
+            31
         )
 
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
@@ -423,9 +425,9 @@ class MainActivity : AppCompatActivity() {
             // 底层面板：左右 EDGE_PX、上 GAP_PX、下（系统栏 + GAP_PX）
             binding.bottomPanel.setPadding(
                 EDGE_PX,
-                GAP_PX,
+                INNER_GAP,
                 EDGE_PX,
-                bars.bottom + GAP_PX
+                bars.bottom + BOTTOM_GAP
             )
             insets
         }
