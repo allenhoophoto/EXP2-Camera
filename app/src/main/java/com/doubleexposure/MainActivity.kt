@@ -1,0 +1,1342 @@
+package com.doubleexposure
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.hardware.camera2.CameraCharacteristics
+import android.media.AudioManager
+import android.os.Build
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.MeteringPointFactory
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import android.util.Size
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.doubleexposure.databinding.ActivityMainBinding
+import com.doubleexposure.gl.CameraBlendRenderer
+import com.doubleexposure.util.ImageCropper
+import com.doubleexposure.util.ImageLoader
+import com.doubleexposure.util.ImageSaver
+import com.doubleexposure.util.PhotoBlender
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * 双重曝光相机。
+ *
+ * 拍第一张（底图）后，第二张直接在实时取景里叠加第一张拍摄（GPU 实时合成），
+ * 混合模式 / 叠加强度 / 焦距 / 曝光 / 比例都能在拍摄过程中调整。
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var renderer: CameraBlendRenderer
+
+    private var engine: com.doubleexposure.camera.Camera2Engine? = null
+    private var lastShotExif: com.doubleexposure.util.ImageSaver.ExifData? = null
+    @Volatile private var lastLat: Double? = null
+    @Volatile private var lastLon: Double? = null
+    private var hasFlashUnit = false
+
+    private var isFrontCamera = false
+    private var cameraReady = false
+
+    private var pendingSurfaceRequest: SurfaceRequest? = null
+    private var cameraSurfaceReady = false
+
+    private var baseBitmap: Bitmap? = null
+    private var overlayBitmap: Bitmap? = null
+    private var resultBitmap: Bitmap? = null
+
+    private var stage = STAGE_FIRST
+    private val shotQueue = java.util.ArrayDeque<Int>()
+    private var shotRunning = false
+    private var currentMode = 0   // 默认「正常」
+    private var lastModeSwitch = 0L
+    private var torchOn = false
+    private var isCapturing = false
+    private var lockedAe = false
+    private var focusNx = 0.5f
+    private var focusNy = 0.5f
+    private var captureSessionActive = false
+    private var downX = 0f
+    private var downY = 0f
+    private var evBaseIndex = 0
+    private var evGestureActive = false
+    private var gestureMoved = false
+    private lateinit var tapDetector: android.view.GestureDetector
+    private val focusPointFactory = object : MeteringPointFactory() {
+        override fun convertPoint(x: Float, y: Float): android.graphics.PointF =
+            android.graphics.PointF(x, y)
+    }
+    private var currentEvTenths = 0
+    private var evMinTenths = -30
+    private var evMaxTenths = 30
+    private var suppressSeek = false
+    private var isBlending = false
+
+    // 比例
+    // 竖排顺序：3:4 → 4:3 → 1:1 → 16:9 → 9:16
+    private val ratioOptions = listOf(
+        Triple(3, 4, "3:4"),
+        Triple(4, 3, "4:3"),
+        Triple(1, 1, "1:1"),
+        Triple(16, 9, "16:9"),
+        Triple(9, 16, "9:16")
+    )
+    private var ratioIndex = 0
+
+    // 曝光
+    private var evMinIndex = 0
+    private var evMaxIndex = 0
+    private var evStep = 1f / 3f
+
+    // 焦距
+    private var zoomMin = 1f
+    private var zoomMax = 1f
+    private var currentZoom = 1f
+    private var appliedZoom = -1f          // 已下发给相机的变焦值，避免重复下发引起画面跳变
+    private var zoomAnimator: android.animation.ValueAnimator? = null
+    private var rawZoomWrite = false       // 平滑动画期间允许逐帧写入
+
+    private var gridOn = true
+
+    // 顺序：以「正常」为基准，左侧 正片叠底/滤色/柔光，右侧 叠加/变亮/深色/颜色加深
+    // 正常固定在正中（第 5 个），左右各排 4 个，切换时始终居中在快门上方
+    private val modeEntries = listOf(
+        2 to "正片叠底",
+        1 to "滤色",
+        4 to "叠加",
+        3 to "柔光",
+        0 to "正常",
+        8 to "强光",
+        5 to "变亮",
+        6 to "深色",
+        7 to "颜色加深"
+    )
+    private val modeViews = mutableListOf<TextView>()
+
+    private val zoomChips = listOf(0.5f, 1f, 2f, 3f, 6f)
+    private val zoomViews = mutableListOf<TextView>()
+
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var resetButton: ImageButton? = null
+    private var zoomDragBase = 1f
+    private var zoomDragStartX = 0f
+    private var zoomDragStartY = 0f
+    private var zoomDragging = false
+    private var lastZoomApply = 0L
+    private var cam2Control: androidx.camera.camera2.interop.Camera2CameraControl? = null
+    private var pinchSpan = 0f
+    private var pinchCx = 0f
+    private var pinchCy = 0f
+
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startCamera()
+        }
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val viewerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            if (r.resultCode == RESULT_OK) {
+                r.data?.data?.let { uri -> onPickedImage(uri) }
+            }
+        }
+
+    private val pickImageLauncher =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+            if (uri != null) onPickedImage(uri)
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        
+        setContentView(binding.root)
+
+        setupGlView()
+        intent?.let { i ->
+            if (i.hasExtra("rot")) {
+                renderer.rotationOverrideDegrees = i.getFloatExtra("rot", 0f)
+            }
+        }
+        setupControls()
+        setupInsets()
+        updateUi()
+
+        if (hasCameraPermission()) startCamera()
+        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        if (!hasLocationPermission()) {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            refreshLocation()
+        }
+    }
+
+
+    private fun lifeLog(msg: String) {
+        runCatching {
+            val f = java.io.File(filesDir, "life.txt")
+            if (f.length() > 64 * 1024) f.writeText("")
+            f.appendText(android.os.SystemClock.elapsedRealtime().toString() + " " + msg + "\n")
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lifeLog("onStart")
+        // 回到前台：恢复 GLSurfaceView，表面重建后会重新开相机
+        binding.glView.onResume()
+        // 兜底：1.5 秒还没开起来就自己重建一张相机表面再开一次
+        binding.root.postDelayed({
+            if (engine == null) {
+                lifeLog("retry open")
+                renderer.recreateCameraSurface(1920, 1440) { s ->
+                    cameraSurfaceReady = true
+                    startEngine(s)
+                }
+            }
+        }, 1500)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        lifeLog("onStop")
+        // 进后台必须真的关掉相机：否则会话挂在一个被销毁的 SurfaceTexture 上，
+        // 回来就是黑屏 + 无响应
+        shutdownCamera()
+        runCatching { binding.glView.onPause() }
+    }
+
+    private fun shutdownCamera() {
+        cameraReady = false
+        flipping = false
+        cameraSurfaceReady = false
+        appliedZoom = -1f
+        renderer.dropCameraSurface()
+        val old = engine
+        engine = null
+        runCatching { old?.release() }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        runCatching { engine?.release() }
+        engine = null
+        runCatching { binding.glView.onPause() }
+        ioExecutor.shutdown()
+    }
+
+    // ---------------------------------------------------------------- 初始化
+
+    private fun setupGlView() {
+        renderer = CameraBlendRenderer(this)
+        binding.glView.setEGLContextClientVersion(2)
+        binding.glView.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        renderer.view = binding.glView
+        // 新镜头第一帧到达就撤掉切换黑场，比等 onReady 更快
+        renderer.onCameraFrameArrived = {
+            // 新镜头首帧到达，切换已经完成，立刻解除闸门，避免连点无响应
+            runOnUiThread { flipping = false }
+        }
+        binding.glView.setRenderer(renderer)
+        binding.glView.renderMode = android.opengl.GLSurfaceView.RENDERMODE_CONTINUOUSLY
+
+        renderer.onCameraSurfaceReady = { surf ->
+            lifeLog("surfaceReady")
+            cameraSurfaceReady = true
+            startEngine(surf)
+        }
+        tapDetector = android.view.GestureDetector(this,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    if (lockedAe) {
+                        // 锁定状态下轻点一次即解除锁定
+                        setAeLock(false)
+                        return true
+                    }
+                    onPreviewTap(e.x, e.y)
+                    return true
+                }
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    // 有底图时双击取景框：把底图的对位复位（缩放/位移归零）
+                    if (stage != STAGE_SECOND) return false
+                    renderer.zoom = 1f
+                    renderer.offsetX = 0f
+                    renderer.offsetY = 0f
+                    binding.glView.animate().cancel()
+                    binding.glView.animate().scaleX(0.985f).scaleY(0.985f).setDuration(90)
+                        .withEndAction {
+                            binding.glView.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(150).start()
+                        }.start()
+                    return true
+                }
+
+                override fun onLongPress(e: MotionEvent) {
+                    // 长按取景框：锁定曝光与白平衡，再点一下解除
+                    val w = binding.glView.width.toFloat()
+                    val h = binding.glView.height.toFloat()
+                    if (w <= 0f || h <= 0f) return
+                    if (!lockedAe) {
+                        onPreviewTap(e.x, e.y)
+                        binding.gridOverlay.lockFocus(e.x, e.y)
+                        moveFocusPoint(e.x, e.y)
+                        setAeLock(true)
+                    } else {
+                        setAeLock(false)
+                    }
+                }
+            })
+        binding.glView.setOnTouchListener(object : View.OnTouchListener {
+            override fun onTouch(v: View, event: MotionEvent): Boolean = handleTouch(event)
+        })
+    }
+
+    private fun setupControls() {
+        buildModeChips()
+        binding.tvStage.setOnClickListener {
+            if (stage == STAGE_SECOND) {
+                // 只重拍第一张：丢弃底图，焦距/EV/混合模式都保留
+                retake()
+                binding.tvStage.animate().cancel()
+                binding.tvStage.alpha = 0.55f
+                binding.tvStage.animate().alpha(1f).setDuration(180).start()
+            }
+        }
+        buildZoomChips()
+
+        binding.btnShoot.setOnClickListener { onShutter() }
+        binding.btnFlip.setOnClickListener { flipCamera() }
+        binding.btnGrid.setOnClickListener { toggleGrid() }
+        binding.btnRatio.setOnClickListener { cycleRatio() }
+        binding.btnEv.setOnClickListener {
+            val show = binding.evPanel.visibility != View.VISIBLE
+            binding.evPanel.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) binding.alphaPanel.visibility = View.GONE
+            tintIcon(binding.btnEv, show)
+        }
+        binding.btnFlash.setOnClickListener { toggleTorch() }
+        binding.btnPick.postDelayed({ refreshAlbumThumb() }, 260)
+
+        binding.btnPick.setOnClickListener {
+            // 相册进入查看模式；查看页里可再选图或进蒙版编辑
+            viewerLauncher.launch(Intent(this, ViewerActivity::class.java))
+            @Suppress("DEPRECATION")
+            overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
+        }
+
+        binding.alphaBar.value = ALPHA_OVERLAY
+        binding.alphaBar.onValueChanged = { v ->
+            renderer.alpha = v
+        }
+
+        binding.seekEv.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) applyExposure(evMinTenths + progress)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        binding.alphaBar.value = ALPHA_OVERLAY
+        renderer.alpha = ALPHA_OVERLAY
+        torchOn = false
+        renderer.blendMode = currentMode
+        applyRatio()
+    }
+
+    private fun setupInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            binding.topBar.setPadding(
+                binding.topBar.paddingLeft,
+                bars.top + dp(6),
+                binding.topBar.paddingRight,
+                binding.topBar.paddingBottom
+            )
+            binding.bottomPanel.setPadding(
+                binding.bottomPanel.paddingLeft,
+                binding.bottomPanel.paddingTop,
+                binding.bottomPanel.paddingRight,
+                bars.bottom + dp(38)
+            )
+            insets
+        }
+    }
+
+    private fun buildModeChips() {
+        binding.modeRow.removeAllViews()
+        modeViews.clear()
+        modeEntries.forEach { (mode, name) ->
+            val chip = TextView(this).apply {
+                text = name
+                textSize = 14f
+                gravity = Gravity.CENTER
+                isSingleLine = true
+                setTextColor(0x80FFFFFF.toInt())
+                setPadding(dp(2), dp(8), dp(2), dp(8))
+            }
+            val detector = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                    selectMode(mode)
+                    return true
+                }
+
+                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                    val show = binding.alphaPanel.visibility != View.VISIBLE
+                    // 延后一帧再显示，避免当前手指的抬起事件落到刚出现的强度条上
+                    binding.alphaPanel.postDelayed({
+                        binding.alphaPanel.visibility = if (show) View.VISIBLE else View.GONE
+                    }, 140)
+                    if (show) {
+                        binding.evPanel.visibility = View.GONE
+                        tintIcon(binding.btnEv, false)
+                    }
+                    return true
+                }
+
+            })
+            chip.setOnTouchListener { _, event -> detector.onTouchEvent(event); true }
+            val lp = LinearLayout.LayoutParams(dp(74), LinearLayout.LayoutParams.WRAP_CONTENT)
+            binding.modeRow.addView(chip, lp)
+            modeViews.add(chip)
+        }
+        // 左右各留半个屏宽的内边距，保证任何模式都能滚到屏幕正中（快门正上方）
+        (binding.modeScroll as? com.doubleexposure.ui.ModeSwipeScrollView)?.onSwipeSwitch = { step ->
+            switchModeBy(step)
+        }
+        binding.modeScroll.post {
+            val pad = ((binding.modeScroll.width - dp(74)) / 2).coerceAtLeast(0)
+            binding.modeRow.setPadding(pad, 0, pad, 0)
+            centerModeChip(currentMode)
+            binding.btnPick.postDelayed({ alignSideButtonsOnce() }, 220)
+        }
+        refreshModeChips()
+    }
+
+    private fun buildZoomChips() {
+        binding.zoomRow.removeAllViews()
+        zoomViews.clear()
+
+        // 圆形倍数按钮：0.5 / 1 / 2 / 3 / 6，点按直接切档
+        zoomChips.forEach { ratio ->
+            val chip = TextView(this).apply {
+                text = if (ratio < 1f) String.format(Locale.US, "%.1fx", ratio)
+                else String.format(Locale.US, "%.0fx", ratio)
+                textSize = 10f
+                gravity = Gravity.CENTER
+                isSingleLine = true
+                setTextColor(0xCCFFFFFF.toInt())
+                setOnClickListener { applyZoom(ratio) }
+            }
+            binding.zoomRow.addView(chip, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+            })
+            zoomViews.add(chip)
+        }
+
+        // 焦距环后面追加「重置」按钮（无圆圈，纯图标）
+        val reset = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_reset)
+            background = null
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = getString(R.string.btn_reset)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            setOnClickListener { resetShooting() }
+        }
+        resetButton = reset
+        binding.zoomRow.addView(reset, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
+            marginStart = dp(5)
+            marginEnd = dp(2)
+        })
+
+        refreshZoomChips()
+    }
+
+    private fun selectMode(mode: Int) {
+        currentMode = mode
+        renderer.blendMode = mode
+        refreshModeChips()
+        centerModeChip(mode)
+        updateStageText()
+    }
+
+    /** 左右滑动切换：step=+1 下一个，-1 上一个 */
+    private fun switchModeBy(step: Int) {
+        val index = modeEntries.indexOfFirst { it.first == currentMode }.coerceAtLeast(0)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastModeSwitch < 200L) return
+        lastModeSwitch = now
+        val next = (index + step).coerceIn(0, modeEntries.size - 1)
+        if (next != index) selectMode(modeEntries[next].first)
+    }
+
+    /** 把当前模式滚到可视区中间 */
+    private var modeScrollAnimator: android.animation.ValueAnimator? = null
+
+    /** 把指定模式滚到屏幕正中（快门正上方），用自绘动画带出「滑过去」的过渡，重置也能看到滚动 */
+    private fun centerModeChip(mode: Int) {
+        val index = modeEntries.indexOfFirst { it.first == mode }
+        val chip = modeViews.getOrNull(index) ?: return
+        binding.modeScroll.post {
+            val target = (chip.left - (binding.modeScroll.width - chip.width) / 2).coerceAtLeast(0)
+            val from = binding.modeScroll.scrollX
+            if (from == target) return@post
+            modeScrollAnimator?.cancel()
+            modeScrollAnimator = android.animation.ValueAnimator.ofInt(from, target).apply {
+                duration = (260L + kotlin.math.abs(target - from) / 7L).coerceAtMost(520L)
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { binding.modeScroll.scrollTo(it.animatedValue as Int, 0) }
+                start()
+            }
+        }
+    }
+
+    /** 相册 / 自拍固定在「正常居中」时左右各两格的文字列上，之后不再随模式切换移动 */
+    private var sideButtonsAligned = false
+
+    private fun alignSideButtonsOnce() {
+        val chipW = modeViews.firstOrNull()?.width ?: 0
+        if (chipW <= 0 || binding.btnShoot.width <= 0) return
+        val a = IntArray(2)
+        val b = IntArray(2)
+        binding.btnPick.translationX = 0f
+        binding.btnFlip.translationX = 0f
+        binding.btnShoot.getLocationOnScreen(a)
+        val shutterCx = a[0] + binding.btnShoot.width / 2f
+        binding.btnPick.getLocationOnScreen(b)
+        binding.btnPick.translationX = (shutterCx - 2f * chipW) - (b[0] + binding.btnPick.width / 2f)
+        binding.btnFlip.getLocationOnScreen(b)
+        binding.btnFlip.translationX = (shutterCx + 2f * chipW) - (b[0] + binding.btnFlip.width / 2f)
+        sideButtonsAligned = true
+    }
+
+    private fun refreshModeChips() {
+        modeEntries.forEachIndexed { index, (mode, _) ->
+            val chip = modeViews.getOrNull(index) ?: return@forEachIndexed
+            val selected = mode == currentMode
+            chip.background = null
+            // 与叠加程度刻度统一：选中 85%、未选 40%
+            chip.setTextColor(if (selected) 0xD9FFFFFF.toInt() else 0x66FFFFFF)
+            chip.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        }
+    }
+
+    private fun refreshZoomChips() {
+        zoomViews.forEachIndexed { index, chip ->
+            val selected = kotlin.math.abs(zoomChips[index] - currentZoom) < 0.15f
+            chip.background = if (selected) {
+                ContextCompat.getDrawable(this, R.drawable.zoom_chip_circle)
+            } else null
+            chip.setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0x99FFFFFF.toInt())
+            chip.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
+
+    private fun showZoomHint(ratio: Float) {
+        binding.gridOverlay.showZoomLabel(String.format(Locale.US, "%.1fx", ratio))
+    }
+
+    /** 切换焦段：从当前焦距平滑放大/缩小到目标焦段，而不是硬切 */
+    private fun applyZoom(ratio: Float) {
+        val target = ratio.coerceIn(zoomMin, zoomMax)
+        currentZoom = target
+        refreshZoomChips()
+        val from = if (appliedZoom > 0f) appliedZoom else target
+        if (kotlin.math.abs(target - from) < 0.02f) {
+            applyZoomRaw(target)
+            return
+        }
+        val crossLens = (from < 2.5f) != (target < 2.5f) || (from < 1.05f) != (target < 1.05f)
+        val dur = if (crossLens) 480L else 320L
+        if (crossLens) playLensVeil(dur)
+        zoomAnimator?.cancel()
+        zoomAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
+            duration = dur
+            interpolator = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
+            addUpdateListener { anim ->
+                rawZoomWrite = true
+                applyZoomRaw(anim.animatedValue as Float)
+                rawZoomWrite = false
+            }
+        }.also { it.start() }
+    }
+
+
+    /** 跨物理镜头时用一次轻微的压暗过渡掩盖传感器切换，避免画面闪跳 */
+    private fun playLensVeil(durationMs: Long) {
+        val veil = binding.zoomVeilView
+        veil.animate().cancel()
+        veil.alpha = 0f
+        veil.animate().alpha(0.22f).setDuration(durationMs / 3).start()
+        binding.root.postDelayed({
+            veil.animate().alpha(0f).setDuration(durationMs / 3).start()
+        }, durationMs / 3)
+    }
+
+    /** 只把变焦比写进捕获请求（拖动时高频调用，不做 UI 刷新） */
+    private fun applyZoomRaw(target: Float) {
+        if (!rawZoomWrite && kotlin.math.abs(target - appliedZoom) < 0.01f) return
+        appliedZoom = target
+        engine?.setZoom(target)
+    }
+
+    /** 拖动期间用焦距环里的居中数字代替档位按钮，读数实时跟手 */
+    private fun enterZoomDrag() {
+        binding.tvZoomValue.visibility = View.VISIBLE
+        binding.zoomRow.animate().alpha(0f).setDuration(90).start()
+    }
+
+    private fun exitZoomDrag() {
+        binding.zoomRow.animate().alpha(1f).setDuration(120).start()
+        binding.tvZoomValue.postDelayed({
+            if (!zoomDragging) binding.tvZoomValue.visibility = View.GONE
+        }, 180)
+    }
+
+    private fun updateZoomValueLabel(ratio: Float) {
+        binding.tvZoomValue.text = String.format(Locale.US, "%.1fx", ratio)
+    }
+
+    /** tinthes 以 0.1EV 为单位；折算成相机自己的补偿档次（这台机器是 0.00303EV/档） */
+    private fun applyExposure(tenths: Int) {
+        val t = tenths.coerceIn(evMinTenths, evMaxTenths)
+        currentEvTenths = t
+        val ev = t / 10f
+        val raw = if (evStep > 0f) (ev / evStep).roundToInt() else 0
+        engine?.setEvComp(raw.coerceIn(evMinIndex, evMaxIndex))
+        suppressSeek = true
+        binding.seekEv.progress = (t - evMinTenths).coerceAtLeast(0)
+        suppressSeek = false
+        binding.tvEvValue.text = if (kotlin.math.abs(ev) < 0.05f) {
+            "0.0"
+        } else {
+            String.format(Locale.US, "%+.1f", ev)
+        }
+    }
+
+    private fun toggleGrid() {
+        gridOn = !gridOn
+        binding.gridOverlay.visibility = if (gridOn) View.VISIBLE else View.GONE
+        binding.btnGrid.imageTintList = ColorStateList.valueOf(
+            if (gridOn) 0xFFFFD60A.toInt() else 0xFFFFFFFF.toInt()
+        )
+    }
+
+    private fun tintIcon(view: android.widget.ImageButton, active: Boolean) {
+        view.imageTintList = ColorStateList.valueOf(
+            if (active) 0xFFFFD60A.toInt() else 0xFFFFFFFF.toInt()
+        )
+    }
+
+    private fun toggleTorch() {
+        if (!hasFlashUnit) return
+        torchOn = !torchOn
+        engine?.setTorch(torchOn)
+        tintIcon(binding.btnFlash, torchOn)
+    }
+
+    private fun cycleRatio() {
+        ratioIndex = (ratioIndex + 1) % ratioOptions.size
+        applyRatio()
+    }
+
+    private fun applyRatio() {
+        val (w, h, label) = ratioOptions[ratioIndex]
+        val lp = binding.glView.layoutParams as ConstraintLayout.LayoutParams
+        lp.dimensionRatio = "$w:$h"
+        binding.glView.layoutParams = lp
+    }
+
+    private fun currentRatioValue(): Float {
+        val (w, h, _) = ratioOptions[ratioIndex]
+        return w.toFloat() / h.toFloat()
+    }
+
+    // ---------------------------------------------------------------- 相机
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** 取最近一次已知位置，按下快门时实时更新，用于写进照片 GPS */
+    private fun refreshLocation() {
+        if (!hasLocationPermission()) return
+        try {
+            val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+            val loc = listOf(
+                android.location.LocationManager.NETWORK_PROVIDER,
+                android.location.LocationManager.GPS_PROVIDER,
+                android.location.LocationManager.PASSIVE_PROVIDER
+            ).mapNotNull { p ->
+                runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+            }.maxByOrNull { it.time }
+            if (loc != null) {
+                lastLat = loc.latitude
+                lastLon = loc.longitude
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /** 在系统给出的后置相机里挑主摄（JPEG 分辨率最高的一颗），避免近距离时被切到超广微距 */
+    private fun mainBackSelector(): CameraSelector = CameraSelector.Builder()
+        .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+        .addCameraFilter { infos ->
+            val best = infos.maxByOrNull { info ->
+                runCatching {
+                    val map = Camera2CameraInfo.from(info)
+                        .getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    map?.getOutputSizes(android.graphics.ImageFormat.JPEG)
+                        ?.maxOfOrNull { it.width.toLong() * it.height } ?: 0L
+                }.getOrDefault(0L)
+            }
+            listOf(best ?: infos.first())
+        }
+        .build()
+
+    /** GL 表面就绪后启动 Camera2 引擎（预览与 12MP JPEG 同会话，按快门不切流） */
+    private fun startCamera() {
+        // 相机由 Camera2 引擎在 GL 表面就绪后启动
+    }
+
+    private fun startEngine(surface: android.view.Surface) {
+        lifeLog("startEngine engineNull=" + (engine == null))
+        if (engine != null) return
+        val e = com.doubleexposure.camera.Camera2Engine(this)
+        engine = e
+        e.listener = object : com.doubleexposure.camera.Camera2Engine.Listener {
+            override fun onReady(
+                previewW: Int,
+                previewH: Int,
+                sensorOrientation: Int,
+                mirror: Boolean,
+                zoomMinRatio: Float,
+                zoomMaxRatio: Float,
+                evMinIndexValue: Int,
+                evMaxIndexValue: Int,
+                evStepValue: Float,
+                hasFlash: Boolean
+            ) {
+                // 前置传感器方向与后置相反，需补 180° 才不会上下颠倒
+                renderer.cameraRotationDegrees =
+                    if (mirror) ((sensorOrientation + 180) % 360).toFloat() else sensorOrientation.toFloat()
+                renderer.mirror = false
+                renderer.flipVertical = mirror
+                renderer.setPreviewBufferSize(previewW, previewH)
+                renderer.setCameraFrameSize(previewW, previewH)
+                zoomMin = zoomMinRatio
+                zoomMax = zoomMaxRatio
+                evMinIndex = evMinIndexValue
+                evMaxIndex = evMaxIndexValue
+                evStep = evStepValue
+                evMinTenths = (evMinIndex * evStep * 10f).toInt() - 1
+                evMaxTenths = (evMaxIndex * evStep * 10f).toInt() + 1
+                binding.seekEv.max = (evMaxTenths - evMinTenths).coerceAtLeast(1)
+                hasFlashUnit = hasFlash
+                cameraReady = true
+                errorRetry = 0
+                lifeLog("onReady")
+                appliedZoom = -1f
+                applyZoom(currentZoom)
+                applyExposure(currentEvTenths)
+            }
+
+            override fun onError(msg: String) {
+                lifeLog("onError " + msg)
+                cameraReady = false
+                // 相机被系统占用或临时不可用时自动重试，避免停在黑屏死界面上
+                if (errorRetry < 3 && !isFinishing && !isDestroyed) {
+                    errorRetry++
+                    binding.root.postDelayed({
+                        if (engine === e && !cameraReady) {
+                            engine = null
+                            runCatching { e.release() }
+                            renderer.recreateCameraSurface(1920, 1440) { s ->
+                                cameraSurfaceReady = true
+                                startEngine(s)
+                            }
+                        }
+                    }, 1200)
+                }
+            }
+        }
+        // 先把 GL 侧 SurfaceTexture 的缓冲区尺寸设成上一版预览的 1920×1440，
+        // 否则 Camera2 会按默认尺寸配置流，取景分辨率会比上一版低
+        renderer.setPreviewBufferSize(1920, 1440)
+        e.start(surface, 1920, 1440, isFrontCamera) { }
+    }
+
+    private fun bindCamera(forCapture: Boolean = false) {
+        // Camera2 引擎常驻，不再按快门重绑会话
+    }
+
+    private var flipping = false
+    private var errorRetry = 0
+
+    private fun flipCamera() {
+        if (flipping) return
+        setAeLock(false)
+        flipping = true
+        isFrontCamera = !isFrontCamera
+        renderer.resetTransform()
+        cameraReady = false
+        binding.glView.scaleX = 1f
+
+        // 点击时中间的翻转按钮轻微放大一下，给出点击反馈
+        binding.btnFlip.animate().cancel()
+        binding.btnFlip.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90)
+            .withEndAction {
+                binding.btnFlip.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
+            }
+            .start()
+
+        // 切镜头必须换新的 SurfaceTexture，否则新会话拿不到预览帧（会黑屏）
+        renderer.recreateCameraSurface(1920, 1440) { surface ->
+            engine?.switchLens(isFrontCamera, 1920, 1440, surface) { }
+        }
+        // 兜底：万一一帧都没来，1s 后也放开闸门
+        binding.root.postDelayed({ flipping = false }, 1000)
+    }
+
+    // ---------------------------------------------------------------- 拍摄 / 合成
+
+    /** 锁定/解除 AE+AWB：保证两张照片的曝光与白平衡一致 */
+    private fun setAeLock(lock: Boolean) {
+        lockedAe = lock
+        engine?.setExposureLock(lock)
+        if (!lock) binding.gridOverlay.unlockFocus()
+    }
+
+    /** 记住当前对焦点，镜头切换或重新开会话后要重新下发测光区域 */
+    private fun moveFocusPoint(x: Float, y: Float) {
+        val w = binding.glView.width.toFloat()
+        val h = binding.glView.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        focusNx = (x / w).coerceIn(0f, 1f)
+        focusNy = (y / h).coerceIn(0f, 1f)
+    }
+
+    // ---------------------------------------------------------------- 拍摄设置（P1）
+
+    private fun playShutterFeedback() {
+        refreshLocation()
+        // 快门反馈：画面黑一下就回来，不用白闪
+        val veil = binding.zoomVeilView
+        veil.animate().cancel()
+        veil.alpha = 1f
+        veil.animate().alpha(0f).setDuration(110).start()
+        binding.btnShoot.animate().cancel()
+        binding.btnShoot.scaleX = 0.94f
+        binding.btnShoot.scaleY = 0.94f
+        binding.btnShoot.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+    }
+
+
+
+    private fun onShutter() {
+        if (!cameraReady) {
+            lifeLog("shutter ignored cameraReady=false")
+            if (engine == null) {
+                renderer.recreateCameraSurface(1920, 1440) { s ->
+                    cameraSurfaceReady = true
+                    startEngine(s)
+                }
+            }
+            return
+        }
+        tShutter = android.os.SystemClock.elapsedRealtime()
+        playShutterFeedback()
+        val stageNow = stage
+        // 按下就切态：第一张立即进第二张态，第二张立即回取景态（不等抓帧结果）
+        if (stageNow == STAGE_FIRST) {
+            stage = STAGE_SECOND
+            updateUi()
+            binding.alphaPanel.visibility = View.VISIBLE
+        } else {
+            stage = STAGE_FIRST
+            renderer.setOverlayBitmap(null)
+            updateUi()
+            binding.alphaPanel.visibility = View.GONE
+        }
+        // 抓帧请求排队串行处理，避免连按时后一张覆盖前一张
+        shotQueue.addLast(stageNow)
+        pumpShotQueue()
+    }
+
+    private var tShutter = 0L
+    private var shotToken = 0
+
+    private fun pumpShotQueue() {
+        if (shotRunning) return
+        val shotStage = shotQueue.peekFirst() ?: return
+        shotRunning = true
+        val token = ++shotToken
+        // 看门狗：3.5s 还没结果就解除占用，保证快门不会永久卡死
+        binding.root.postDelayed({
+            if (shotRunning && token == shotToken) {
+                shotQueue.pollFirst()
+                shotRunning = false
+                pumpShotQueue()
+            }
+        }, 3500)
+        val fallback = {
+            // 兜底：直接取一帧取景画面，保证不丢拍
+            renderer.requestCapture { bmp ->
+                runOnUiThread {
+                    if (shotQueue.isNotEmpty()) shotQueue.removeFirst()
+                    shotRunning = false
+                    if (bmp != null) deliverShot(shotStage, bmp)
+                    pumpShotQueue()
+                }
+            }
+        }
+        val eng = engine
+        if (eng == null) {
+            fallback()
+            return
+        }
+        // 先把按下瞬间的取景帧作为占位叠加，满分辨率到货后再替换，视觉上没有等待
+        if (shotStage == STAGE_FIRST) {
+            runCatching {
+                renderer.requestCapture { quick ->
+                    if (quick != null) runOnUiThread { if (stage == STAGE_SECOND) renderer.setOverlayBitmap(quick) }
+                }
+            }
+        }
+        // 满传感器 JPEG：预览不断流，按下后另发一条 STILL_CAPTURE
+        eng.captureJpeg { shot ->
+            if (shot == null) {
+                fallback()
+                return@captureJpeg
+            }
+            ioExecutor.execute {
+                lastShotExif = com.doubleexposure.util.ImageSaver.ExifData(
+                    android.os.Build.MANUFACTURER ?: "",
+                    android.os.Build.MODEL ?: "",
+                    shot.iso,
+                    shot.exposureNs,
+                    shot.fNumber,
+                    shot.focalMm,
+                    shot.zoom,
+                    lastLat,
+                    lastLon
+                )
+                val t1 = android.os.SystemClock.elapsedRealtime() - tShutter
+                val bmp = decodeJpegPortrait(shot.bytes)
+                // 裁剪放在 IO 线程做，避免 12MP 裁剪堵住主线程
+                val cropped = bmp?.let { ImageCropper.cropToRatio(it, currentRatioValue(), 1f) }
+                runOnUiThread {
+                    if (token != shotToken) return@runOnUiThread
+                    if (shotQueue.isNotEmpty()) shotQueue.removeFirst()
+                    shotRunning = false
+                    if (cropped != null) deliverShot(shotStage, cropped) else fallback()
+                    runCatching {
+                        java.io.File(filesDir, "timing.txt")
+                            .writeText("jpeg=$t1 decode=" + (android.os.SystemClock.elapsedRealtime() - tShutter))
+                    }
+                    pumpShotQueue()
+                }
+            }
+        }
+    }
+
+    /** 解码满分辨率 JPEG（像素本身是横向，按 EXIF/传感器方向转正） */
+    private fun decodeJpegPortrait(bytes: ByteArray): Bitmap? {
+        return runCatching {
+            val opts = android.graphics.BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            val raw = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            val rotated = android.graphics.Bitmap.createBitmap(
+                raw, 0, 0, raw.width, raw.height,
+                // 前置传感器方向相反，解码后要转 270° 才是正的
+                android.graphics.Matrix().apply { postRotate(if (isFrontCamera) 270f else 90f) }, true
+            )
+            if (rotated !== raw) raw.recycle()
+            rotated
+        }.getOrNull()
+    }
+
+    private fun deliverShot(shotStage: Int, bitmap: Bitmap) {
+        // 入参已是裁好的满分辨率图
+        when (shotStage) {
+            STAGE_FIRST -> {
+                baseBitmap = bitmap
+                // 预览叠加只需要屏幕级清晰度，缩小后再上传纹理，取景不卡
+                renderer.setOverlayBitmap(previewCopy(bitmap))
+                renderer.resetTransform()
+                showThumbnail(bitmap)
+            }
+
+            STAGE_SECOND -> {
+                overlayBitmap = bitmap
+                showThumbnail(bitmap)
+                blendNow(bitmap)
+            }
+        }
+        if (shotStage == STAGE_SECOND) {
+            // 预览叠加清空后不必再留 12MP 副本
+        }
+    }
+
+    /** 生成给 GL 预览用的缩小副本（长边不超过屏幕高，够清晰且上传快） */
+    private fun previewCopy(src: Bitmap): Bitmap {
+        val maxSide = 1440
+        val longSide = maxOf(src.width, src.height)
+        if (longSide <= maxSide) return src
+        val scale = maxSide.toFloat() / longSide
+        return runCatching {
+            Bitmap.createScaledBitmap(
+                src,
+                (src.width * scale).toInt().coerceAtLeast(1),
+                (src.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        }.getOrDefault(src)
+    }
+
+    private fun grabViewportSnapshot(onDone: (android.graphics.Bitmap?) -> Unit) {
+        val view = binding.glView
+        if (view.width <= 0 || view.height <= 0) {
+            onDone(null)
+            return
+        }
+        val bmp = try {
+            android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+        } catch (e: Throwable) {
+            onDone(null)
+            return
+        }
+        try {
+            android.view.PixelCopy.request(
+                view,
+                bmp,
+                { result ->
+                    if (result == android.view.PixelCopy.SUCCESS) onDone(bmp) else onDone(null)
+                },
+                android.os.Handler(android.os.Looper.getMainLooper())
+            )
+        } catch (e: Throwable) {
+            onDone(null)
+        }
+    }
+
+    private fun blendNow(overlay: Bitmap) {
+        val base = baseBitmap ?: return
+        val mode = currentMode
+        val alpha = renderer.alpha
+        val zoom = renderer.zoom
+        val offsetX = renderer.offsetX
+        val offsetY = renderer.offsetY
+
+        // 按下第二张后立刻回到可拍摄状态，不等合成与保存
+        baseBitmap = null
+        overlayBitmap = null
+        resultBitmap = null
+        renderer.setOverlayBitmap(null)
+        renderer.resetTransform()
+        stage = STAGE_FIRST
+        updateUi()
+        binding.alphaPanel.visibility = View.GONE
+        // 合成走 CPU + IO 线程：不占 GL/主线程，取景不会冻住
+        ioExecutor.execute {
+            val result = PhotoBlender.blend(base, overlay, mode, alpha, zoom, offsetX, offsetY)
+            if (result != null) {
+                // 保留两张原图与配方，供相册里的蒙版再编辑
+                com.doubleexposure.util.WorkStore.saveWork(
+                    applicationContext, base, overlay, result, mode, alpha, zoom, offsetX, offsetY
+                )
+                resultBitmap = result
+                runOnUiThread { showThumbnail(result) }
+                ImageSaver.save(applicationContext, result, 95, lastShotExif)
+            }
+        }
+    }
+
+
+    override fun onPause() {
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshAlbumThumb()
+    }
+
+    /** 相册小圆片在没有进行中的拍摄时，显示最近一张已保存的作品 */
+    private fun refreshAlbumThumb() {
+        if (stage != STAGE_FIRST || baseBitmap != null) return
+        val work = com.doubleexposure.util.WorkStore.latest(applicationContext)
+        if (work == null) {
+            binding.ivThumb.setImageBitmap(null)
+            binding.ivThumb.visibility = View.GONE
+            binding.tvPlus.visibility = View.VISIBLE
+            return
+        }
+        ioExecutor.execute {
+            val bmp = com.doubleexposure.util.WorkStore.loadBitmap(work.composite, 480) ?: return@execute
+            runOnUiThread {
+                if (stage == STAGE_FIRST && baseBitmap == null) showThumbnail(bmp)
+            }
+        }
+    }
+
+    private fun retake() {
+        baseBitmap = null
+        overlayBitmap = null
+        resultBitmap = null
+        renderer.setOverlayBitmap(null)
+        renderer.resetTransform()
+        binding.ivThumb.setImageBitmap(null)
+        binding.ivThumb.visibility = View.GONE
+        binding.tvPlus.visibility = View.VISIBLE
+        binding.alphaPanel.visibility = View.GONE
+        stage = STAGE_FIRST
+        updateUi()
+    }
+
+    private fun resetShooting() {
+        retake()
+        applyZoom(1f)
+        applyExposure(0)
+        binding.alphaBar.value = ALPHA_OVERLAY
+        renderer.alpha = ALPHA_OVERLAY
+        // 重置后回到默认混合模式「正常」，并让它停在快门正上方
+        selectMode(0)
+    }
+
+    // ---------------------------------------------------------------- 相册选图
+
+    private fun onPickedImage(uri: Uri) {
+        val bitmap = ImageLoader.loadFromUri(contentResolver, uri)
+        if (bitmap == null) {
+            return
+        }
+        val cropped = ImageCropper.cropToRatio(bitmap, currentRatioValue(), 1f)
+        showThumbnail(cropped)
+        when (stage) {
+            STAGE_FIRST -> {
+                baseBitmap = cropped
+                renderer.setOverlayBitmap(cropped)
+                renderer.resetTransform()
+                stage = STAGE_SECOND
+                updateUi()
+                binding.alphaPanel.visibility = View.VISIBLE
+            }
+
+            STAGE_SECOND -> {
+                overlayBitmap = cropped
+                blendNow(cropped)
+            }
+        }
+    }
+
+    private fun showThumbnail(bitmap: Bitmap) {
+        binding.tvPlus.visibility = View.GONE
+        binding.ivThumb.visibility = View.VISIBLE
+        binding.ivThumb.setImageBitmap(thumbCopy(bitmap))
+    }
+
+    /** 相册小圆片只需要很小一张图，避免 ImageView 长期持有 12MP */
+    private fun thumbCopy(src: Bitmap): Bitmap {
+        val size = 320
+        val scale = size.toFloat() / maxOf(src.width, src.height)
+        if (scale >= 1f) return src
+        return runCatching {
+            Bitmap.createScaledBitmap(
+                src,
+                (src.width * scale).toInt().coerceAtLeast(1),
+                (src.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        }.getOrDefault(src)
+    }
+
+    // ---------------------------------------------------------------- UI 状态
+
+    private fun updateUi() {
+        updateStageText()
+    }
+
+    private fun updateStageText() {
+        val modeName = modeEntries.firstOrNull { it.first == currentMode }?.second ?: ""
+        binding.tvStage.text = when (stage) {
+            STAGE_FIRST -> getString(R.string.stage_first)
+            STAGE_SECOND -> getString(R.string.stage_second) + " · " + modeName
+            else -> getString(R.string.stage_first)
+        }
+    }
+
+    // ---------------------------------------------------------------- 手势
+
+    private fun handleTouch(event: MotionEvent): Boolean {
+        tapDetector.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastTouchX = event.x
+                lastTouchY = event.y
+                downX = event.x
+                downY = event.y
+                evBaseIndex = currentEvTenths
+                evGestureActive = false
+                gestureMoved = false
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                gestureMoved = true
+                evGestureActive = false
+                binding.gridOverlay.hideFocusRing()
+                pinchSpan = twoFingerSpan(event)
+                pinchCx = twoFingerCenterX(event)
+                pinchCy = twoFingerCenterY(event)
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                pinchSpan = 0f
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount >= 2) {
+                    val span = twoFingerSpan(event)
+                    val delta = if (pinchSpan > 1f) span / pinchSpan else 1f
+                    if (stage == STAGE_SECOND) {
+                        // 已经有底图：两指缩放 / 拖动的是底图层，用来对位构图
+                        if (kotlin.math.abs(delta - 1f) > 0.02f) {
+                            renderer.zoom = (renderer.zoom * delta).coerceIn(1f, 3f)
+                        } else {
+                            val dx = twoFingerCenterX(event) - pinchCx
+                            val dy = twoFingerCenterY(event) - pinchCy
+                            renderer.offsetX = (renderer.offsetX + dx / binding.glView.width).coerceIn(-1f, 1f)
+                            renderer.offsetY = (renderer.offsetY + dy / binding.glView.height).coerceIn(-1f, 1f)
+                        }
+                    } else if (kotlin.math.abs(delta - 1f) > 0.02f) {
+                        // 还没底图：两指张开/收拢 = 无极调焦距
+                        applyZoom(currentZoom * delta.coerceIn(0.5f, 2f))
+                        showZoomHint(currentZoom)
+                    }
+                    pinchSpan = span
+                    pinchCx = twoFingerCenterX(event)
+                    pinchCy = twoFingerCenterY(event)
+                } else {
+                    val totalDy = downY - event.y   // 上滑为正
+                    val totalDx = event.x - downX
+                    if (!gestureMoved &&
+                        (kotlin.math.abs(totalDy) > dp(10) || kotlin.math.abs(totalDx) > dp(10))
+                    ) {
+                        gestureMoved = true
+                    }
+                    if (gestureMoved) {
+                        // 单指上下滑：调曝光，圆环跟手并实时显示 EV
+                        val step = (totalDy / dp(16)).toInt()
+                        val target = (evBaseIndex + step).coerceIn(evMinTenths, evMaxTenths)
+                        if (target != currentEvTenths) applyExposure(target)
+                        binding.gridOverlay.showEv(downX, downY, evLabel(target))
+                        evGestureActive = true
+                    }
+                }
+                lastTouchX = event.x
+                lastTouchY = event.y
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (evGestureActive) {
+                    binding.root.postDelayed({ binding.gridOverlay.hideFocusRing() }, 700)
+                }
+                evGestureActive = false
+            }
+        }
+        return true
+    }
+
+    private fun twoFingerSpan(e: MotionEvent): Float {
+        if (e.pointerCount < 2) return 0f
+        val dx = e.getX(0) - e.getX(1)
+        val dy = e.getY(0) - e.getY(1)
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+
+    private fun twoFingerCenterX(e: MotionEvent): Float =
+        if (e.pointerCount < 2) e.x else (e.getX(0) + e.getX(1)) / 2f
+
+    private fun twoFingerCenterY(e: MotionEvent): Float =
+        if (e.pointerCount < 2) e.y else (e.getY(0) + e.getY(1)) / 2f
+
+    private fun evLabel(tenths: Int): String {
+        val ev = tenths / 10f
+        return if (kotlin.math.abs(ev) < 0.05f) "0.0" else String.format(Locale.US, "EV %+.1f", ev)
+    }
+
+    /** 点按取景框：显示对焦框并让相机对焦/测光到该点 */
+    private fun onPreviewTap(viewX: Float, viewY: Float) {
+        binding.gridOverlay.showFocus(viewX, viewY)
+        val w = binding.glView.width.toFloat()
+        val h = binding.glView.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val nx = (viewX / w).coerceIn(0f, 1f)
+        val ny = (viewY / h).coerceIn(0f, 1f)
+        // 视图坐标 → 传感器归一化坐标（竖屏，按传感器方向旋转）
+        // 用当前纹理矩阵精确反算传感器坐标（与画面所见完全一致）
+        val uv = renderer.sensorUvForView(nx, ny) ?: return
+        val sx = uv[0]
+        val sy = uv[1]
+        engine?.tapFocus(sx, sy)
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val ALPHA_OVERLAY = 0.50f
+        private const val STAGE_FIRST = 0
+        private const val STAGE_SECOND = 1
+        private const val STAGE_RESULT = 2
+    }
+}

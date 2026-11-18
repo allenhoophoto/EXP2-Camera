@@ -1,0 +1,348 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <!-- 顶部：功能项（图标） -->
+    <LinearLayout
+        android:id="@+id/topBar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="6dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="2dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageButton
+            android:id="@+id/btnFlash"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/label_flash"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_flash" />
+
+        <ImageButton
+            android:id="@+id/btnGrid"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/label_grid"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_grid" />
+
+        <ImageButton
+            android:id="@+id/btnRatio"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/label_ratio"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_ratio" />
+
+        <ImageButton
+            android:id="@+id/btnEv"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/label_ev"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_gear" />
+    </LinearLayout>
+
+    <!-- 中间：取景框 -->
+    <android.opengl.GLSurfaceView
+        android:id="@+id/glView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toTopOf="@id/bottomPanel"
+        app:layout_constraintDimensionRatio="3:4"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/tvStage" />
+
+    <com.doubleexposure.ui.GridOverlayView
+        android:id="@+id/gridOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="@id/glView"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView"
+        app:layout_constraintTop_toTopOf="@id/glView" />
+
+    <!-- 镜头交接遮罩：跨镜头变焦时短暂压暗，掩盖传感器切换的跳变 -->
+    <View
+        android:id="@+id/zoomVeilView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:alpha="0"
+        android:background="#000000"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintBottom_toBottomOf="@id/glView"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView"
+        app:layout_constraintTop_toTopOf="@id/glView" />
+
+    <!-- 快门反馈白闪 -->
+    <View
+        android:id="@+id/flashView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:alpha="0"
+        android:background="#FFFFFF"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintBottom_toBottomOf="@id/glView"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView"
+        app:layout_constraintTop_toTopOf="@id/glView" />
+
+
+
+    <!-- 取景框内：阶段提示 -->
+    <TextView
+        android:id="@+id/tvStage"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/pill_bg"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="5dp"
+        android:text="@string/stage_first"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topBar" />
+
+    <!-- 取景框内：变焦胶囊（圆形倍数按钮） -->
+    <LinearLayout
+        android:id="@+id/zoomPill"
+        android:alpha="0.5"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="18dp"
+        android:background="@drawable/zoom_pill_bg"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingHorizontal="5dp"
+        android:paddingVertical="4dp"
+        app:layout_constraintBottom_toBottomOf="@id/glView"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView">
+
+        <LinearLayout
+            android:id="@+id/zoomRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal" />
+    </LinearLayout>
+
+
+    <TextView
+        android:id="@+id/tvZoomValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp"
+        android:text="1.0x"
+        android:textColor="#FFFFFFFF"
+        android:textSize="13sp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@id/zoomPill"
+        app:layout_constraintEnd_toEndOf="@id/zoomPill"
+        app:layout_constraintStart_toStartOf="@id/zoomPill"
+        app:layout_constraintTop_toTopOf="@id/zoomPill" />
+
+    <TextView
+        android:id="@+id/tvZoomHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/zoom_pill_bg"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="3dp"
+        android:textColor="#FFFFFFFF"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/zoomPill"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView" />
+
+    <!-- 底部：拍摄项 -->
+    <LinearLayout
+        android:id="@+id/bottomPanel"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="#000000"
+        android:orientation="vertical"
+        android:paddingHorizontal="10dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="44dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+
+        <!-- 拍摄设置（长按齿轮唤出）：定时 / 闪光提示 / 水平仪 / 快门声 / 触感 -->
+
+        <!-- 二级面板 1：曝光调整（齿轮按钮） -->
+        <LinearLayout
+            android:id="@+id/evPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_gear"
+                android:tint="#FFD60A" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="@string/label_ev_full"
+                android:textColor="#CCFFFFFF"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/seekEv"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="10" />
+
+            <TextView
+                android:id="@+id/tvEvValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="46dp"
+                android:gravity="end"
+                android:text="0.0"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 混合模式一行（文字，可左右滑动切换） -->
+        <com.doubleexposure.ui.ModeSwipeScrollView
+            android:id="@+id/modeScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="10dp"
+            android:scrollbars="none"
+            android:overScrollMode="never">
+
+            <LinearLayout
+                android:id="@+id/modeRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp" />
+        </com.doubleexposure.ui.ModeSwipeScrollView>
+
+        <!-- 快门行：相簿缩略图 + 白色快门 + 翻转 -->
+        <LinearLayout
+            android:id="@+id/shutterRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:id="@+id/btnPick"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="14dp"
+                android:background="@drawable/bg_thumb_circle"
+                android:clickable="true"
+                android:clipToOutline="true"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/tvPlus"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="+"
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="18sp" />
+
+                <ImageView
+                    android:id="@+id/ivThumb"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="centerCrop"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnShoot"
+                android:layout_width="80dp"
+                android:layout_height="80dp"
+                android:background="@drawable/shutter_bg"
+                android:contentDescription="@string/app_name" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnFlip"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="14dp"
+                android:background="@drawable/round_btn_bg"
+                android:contentDescription="@string/btn_flip"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_flip" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 叠加程度：浮层，居中在取景框黑边与模式行之间，不影响取景框尺寸 -->
+    <LinearLayout
+        android:id="@+id/alphaPanel"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/glView">
+
+        <com.doubleexposure.ui.AlphaBarView
+            android:id="@+id/alphaBar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

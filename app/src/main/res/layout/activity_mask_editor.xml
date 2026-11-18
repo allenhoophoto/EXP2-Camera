@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/topBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:gravity="center_vertical"
+        android:paddingTop="50dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnEdBack"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="12dp"
+            android:text="←"
+            android:textColor="#CCFFFFFF"
+            android:textSize="20sp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btnEdSave"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.06"
+            android:padding="12dp"
+            android:text="保存"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/ivEdit"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:contentDescription="编辑预览"
+        android:scaleType="matrix" />
+
+
+    <LinearLayout
+        android:id="@+id/bottomRoot"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingBottom="26dp"
+        android:background="#0C0C0C"
+        android:orientation="vertical">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#14FFFFFF" />
+
+        <FrameLayout
+            android:id="@+id/detailHost"
+            android:layout_width="match_parent"
+            android:layout_height="112dp" />
+
+        <com.doubleexposure.ui.ModeSwipeScrollView
+            android:id="@+id/subScroll"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:overScrollMode="never"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/subRow"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp" />
+        </com.doubleexposure.ui.ModeSwipeScrollView>
+
+        <View
+            android:id="@+id/subDivider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#0FFFFFFF"
+            android:visibility="gone" />
+
+        <com.doubleexposure.ui.ModeSwipeScrollView
+            android:id="@+id/catScroll"
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/catRow"
+                android:layout_width="match_parent"
+                android:layout_height="58dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingBottom="18dp" />
+        </com.doubleexposure.ui.ModeSwipeScrollView>
+    </LinearLayout>
+</LinearLayout>

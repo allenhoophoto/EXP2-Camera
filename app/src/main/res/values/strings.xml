@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EXP2相机</string>
+
+    <string name="stage_first">① 第 1 张 · 底图</string>
+    <string name="stage_second">② 第 2 张 · 实时叠加</string>
+    <string name="stage_result">③ 效果预览</string>
+
+    <string name="label_alpha">叠加程度</string>
+    <string name="label_ev">EV</string>
+    <string name="label_ev_full">曝光</string>
+    <string name="label_grid">网格</string>
+    <string name="label_flash">闪光灯</string>
+    <string name="label_ratio">比例</string>
+
+    <string name="btn_retake">重拍</string>
+    <string name="btn_save">保存</string>
+    <string name="btn_flip">翻转相机</string>
+    <string name="btn_reset">重置</string>
+
+    <string-array name="blend_modes">
+        <item>正常</item>
+        <item>滤色</item>
+        <item>正片叠底</item>
+        <item>柔光</item>
+        <item>叠加</item>
+    </string-array>
+</resources>
