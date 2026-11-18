@@ -129,7 +129,6 @@ class MainActivity : AppCompatActivity() {
     private var currentZoom = 1f
     private var appliedZoom = -1f          // 已下发给相机的变焦值，避免重复下发引起画面跳变
     private var zoomAnimator: android.animation.ValueAnimator? = null
-    private var zoomTailRunnable: Runnable? = null
     private var rawZoomWrite = false       // 平滑动画期间允许逐帧写入
 
     private var gridOn = true
@@ -559,69 +558,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 切换焦段：从当前焦距平滑放大/缩小到目标焦段，而不是硬切 */
-    /**
-     * 变焦。
-     * 同一颗镜头内的变焦（如 1x->2x）纯数字裁切，按普通曲线连续推过去即可。
-     * 跨镜头的档位（0.6<->1、2<->3、3<->6）会触发 HAL 换物理镜头，换镜的那一帧必然有一次框景跳变。
-     * 做法：先把 ratio 推到目标前 3%（画面快速放大），停 150ms 让 HAL 完成换镜与融合，
-     * 再用缓收曲线补完最后 3%。换镜发生在画面几乎不动的阶段，观感接近一次连续放大。
-     */
     private fun applyZoom(ratio: Float) {
         val target = ratio.coerceIn(zoomMin, zoomMax)
         currentZoom = target
         refreshZoomChips()
         val from = if (appliedZoom > 0f) appliedZoom else target
         if (kotlin.math.abs(target - from) < 0.02f) {
-            cancelZoomAnim()
             applyZoomRaw(target)
             return
         }
-        val ultraCross = (from < 1.05f) != (target < 1.05f)
-        val crossLens = (from < 2.5f) != (target < 2.5f) || ultraCross
-        cancelZoomAnim()
-
-        if (!crossLens) {
-            zoomAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
-                duration = 320L
-                interpolator = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
-                addUpdateListener { anim -> writeZoomFrame(anim.animatedValue as Float) }
-            }.also { it.start() }
-            return
-        }
-
-        // 换镜档位：两段式，中间留一段「静止窗」给 HAL
-        val bridge = target - (target - from) * 0.035f
-        zoomAnimator = android.animation.ValueAnimator.ofFloat(from, bridge).apply {
-            duration = 230L
-            interpolator = android.view.animation.PathInterpolator(0.22f, 0.0f, 0.36f, 1f)
-            addUpdateListener { anim -> writeZoomFrame(anim.animatedValue as Float) }
-        }.also { it.start() }
-
-        val tail = Runnable {
-            zoomTailRunnable = null
-            zoomAnimator = android.animation.ValueAnimator.ofFloat(bridge, target).apply {
-                duration = 240L
-                interpolator = android.view.animation.PathInterpolator(0.4f, 0.0f, 0.2f, 1f)
-                addUpdateListener { anim -> writeZoomFrame(anim.animatedValue as Float) }
-            }.also { it.start() }
-        }
-        zoomTailRunnable = tail
-        binding.root.postDelayed(tail, 380)
-    }
-
-    private fun writeZoomFrame(v: Float) {
-        rawZoomWrite = true
-        applyZoomRaw(v)
-        rawZoomWrite = false
-    }
-
-    private fun cancelZoomAnim() {
+        val crossLens = (from < 2.5f) != (target < 2.5f) || (from < 1.05f) != (target < 1.05f)
+        val dur = if (crossLens) 480L else 320L
+        if (crossLens) playLensVeil(dur)
         zoomAnimator?.cancel()
-        zoomAnimator = null
-        zoomTailRunnable?.let { binding.root.removeCallbacks(it) }
-        zoomTailRunnable = null
+        zoomAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
+            duration = dur
+            interpolator = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
+            addUpdateListener { anim ->
+                rawZoomWrite = true
+                applyZoomRaw(anim.animatedValue as Float)
+                rawZoomWrite = false
+            }
+        }.also { it.start() }
     }
 
+    /** 跨物理镜头时用一次轻微的压暗过渡掩盖传感器切换，避免画面闪跳 */
+    private fun playLensVeil(durationMs: Long) {
+        val veil = binding.zoomVeilView
+        veil.animate().cancel()
+        veil.alpha = 0f
+        veil.animate().alpha(0.22f).setDuration(durationMs / 3).start()
+        binding.root.postDelayed({
+            veil.animate().alpha(0f).setDuration(durationMs / 3).start()
+        }, durationMs / 3)
+    }
+
+    /** 只把变焦比写进捕获请求（拖动时高频调用，不做 UI 刷新） */
     private fun applyZoomRaw(target: Float) {
         if (!rawZoomWrite && kotlin.math.abs(target - appliedZoom) < 0.01f) return
         appliedZoom = target
