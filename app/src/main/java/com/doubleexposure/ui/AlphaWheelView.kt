@@ -23,8 +23,8 @@ class AlphaWheelView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private val density = resources.displayMetrics.density
-    private val touchHeight = 40f * density      // 热区
-    private val tickH = 14f * density            // 齿纹高度（视觉）
+    private val touchHeight = 36f * density      // 热区
+    private val tickH = 13f * density            // 齿纹高度（视觉）
     private val tickW = 2f * density
     private val spacing = 13f * density           // 齿间距
     private val travel = 260f * density          // 走满整个量程所需的拖动距离
