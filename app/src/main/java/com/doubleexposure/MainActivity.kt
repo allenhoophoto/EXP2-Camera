@@ -84,7 +84,6 @@ class MainActivity : AppCompatActivity() {
     private val shotQueue = java.util.ArrayDeque<Int>()
     private var shotRunning = false
     private var currentMode = 0   // 默认「正常」
-    private var lastModeSwitch = 0L
     private var torchOn = false
     private var isCapturing = false
     private var lockedAe = false
@@ -417,34 +416,15 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(0x80FFFFFF.toInt())
                 setPadding(dp(2), dp(8), dp(2), dp(8))
             }
-            val detector = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
-                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
-                    selectMode(mode)
-                    return true
-                }
-
-                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
-                    val show = binding.alphaPanel.visibility != View.VISIBLE
-                    // 延后一帧再显示，避免当前手指的抬起事件落到刚出现的强度条上
-                    binding.alphaPanel.postDelayed({
-                        binding.alphaPanel.visibility = if (show) View.VISIBLE else View.GONE
-                    }, 140)
-                    if (show) {
-                        binding.evPanel.visibility = View.GONE
-                        tintIcon(binding.btnEv, false)
-                    }
-                    return true
-                }
-
-            })
-            chip.setOnTouchListener { _, event -> detector.onTouchEvent(event); true }
             val lp = LinearLayout.LayoutParams(dp(74), LinearLayout.LayoutParams.WRAP_CONTENT)
             binding.modeRow.addView(chip, lp)
             modeViews.add(chip)
         }
-        // 左右各留半个屏宽的内边距，保证任何模式都能滚到屏幕正中（快门正上方）
-        (binding.modeScroll as? com.doubleexposure.ui.ModeSwipeScrollView)?.onSwipeSwitch = { step ->
-            switchModeBy(step)
+        // 整行作为一个拖拽面：点按立即选中、拖动实时切档、双击弹程度条
+        (binding.modeScroll as? com.doubleexposure.ui.ModeSwipeScrollView)?.apply {
+            onTapIndex = { i -> modeEntries.getOrNull(i)?.let { selectMode(it.first) } }
+            onNearestIndex = { i -> modeEntries.getOrNull(i)?.let { selectMode(it.first, recenter = false) } }
+            onDoubleTap = { toggleAlphaPanel() }
         }
         binding.modeScroll.post {
             val pad = ((binding.modeScroll.width - dp(74)) / 2).coerceAtLeast(0)
@@ -509,42 +489,32 @@ class MainActivity : AppCompatActivity() {
         refreshZoomChips()
     }
 
-    private fun selectMode(mode: Int) {
+    private fun selectMode(mode: Int, recenter: Boolean = true) {
+        if (mode == currentMode && recenter) return
         currentMode = mode
         renderer.blendMode = mode
         refreshModeChips()
-        centerModeChip(mode)
+        if (recenter) centerModeChip(mode)
         updateStageText()
     }
 
-    /** 左右滑动切换：step=+1 下一个，-1 上一个 */
-    private fun switchModeBy(step: Int) {
-        val index = modeEntries.indexOfFirst { it.first == currentMode }.coerceAtLeast(0)
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastModeSwitch < 200L) return
-        lastModeSwitch = now
-        val next = (index + step).coerceIn(0, modeEntries.size - 1)
-        if (next != index) selectMode(modeEntries[next].first)
+    /** 双击模式文字弹出的叠加程度条 */
+    private fun toggleAlphaPanel() {
+        val show = binding.alphaPanel.visibility != View.VISIBLE
+        binding.alphaPanel.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            binding.evPanel.visibility = View.GONE
+            tintIcon(binding.btnEv, false)
+        }
     }
 
-    /** 把当前模式滚到可视区中间 */
-    private var modeScrollAnimator: android.animation.ValueAnimator? = null
-
-    /** 把指定模式滚到屏幕正中（快门正上方），用自绘动画带出「滑过去」的过渡，重置也能看到滚动 */
+    /** 把指定模式滚到屏幕正中（快门正上方），140ms 轻动画 */
     private fun centerModeChip(mode: Int) {
         val index = modeEntries.indexOfFirst { it.first == mode }
-        val chip = modeViews.getOrNull(index) ?: return
+        if (index < 0) return
         binding.modeScroll.post {
-            val target = (chip.left - (binding.modeScroll.width - chip.width) / 2).coerceAtLeast(0)
-            val from = binding.modeScroll.scrollX
-            if (from == target) return@post
-            modeScrollAnimator?.cancel()
-            modeScrollAnimator = android.animation.ValueAnimator.ofInt(from, target).apply {
-                duration = (260L + kotlin.math.abs(target - from) / 7L).coerceAtMost(520L)
-                interpolator = android.view.animation.DecelerateInterpolator()
-                addUpdateListener { binding.modeScroll.scrollTo(it.animatedValue as Int, 0) }
-                start()
-            }
+            (binding.modeScroll as? com.doubleexposure.ui.ModeSwipeScrollView)
+                ?.scrollToIndex(index, animate = true)
         }
     }
 

@@ -306,3 +306,15 @@
 
 说明：`CameraBlendRenderer` 里的 `transitionBlur`（shader `uBlur`）保留为死代码，
 当前恒为 0 且 shader 在 `uBlur<=0.01` 直接走 sharpen，渲染结果与 1.0 完全一致，后续可按需删掉。
+
+## 混合模式栏手势重写（跟手拖拽）
+问题：模式行原来每个文字块各自挂 GestureDetector 并消费全部触摸，外层只看抬手的一次位移，
+滑动过程零反馈；点按走 onSingleTapConfirmed（等双击超时约 300ms）；switchModeBy 有 200ms 节流；
+落位动画 260–520ms。表现就是「左右滑动不跟手」。
+改法（`ui/ModeSwipeScrollView.kt` 重写 + MainActivity 接线）：
+1. 整行统一接管触摸：拖动时 `scrollTo` 跟手位移，手指经过的档位即时 `selectMode(mode, recenter=false)`
+   切换（预览实时变），抬手吸到最近档，吸附动画 140ms。
+2. 点按改 `onTapIndex` 立即选中并居中，不再等双击超时；双击走 `onDoubleTap` 直接弹叠加程度条（去掉 140ms 延迟）。
+3. 删除 `switchModeBy`/`lastModeSwitch` 节流；`centerModeChip` 改为 140ms `scrollToIndex`。
+4. 兼容相册编辑器：保留 `onSwipeSwitch` 旧语义，未接入新回调时行为与之前完全一致。
+真机验证：点「强光」立即居中选中；左滑 300px 连过 2 档落到「深色」并吸附；双击弹程度条无延迟；重置回「正常」居中。
