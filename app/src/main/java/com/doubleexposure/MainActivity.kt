@@ -379,8 +379,9 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        binding.alphaBar.value = ALPHA_OVERLAY
-        renderer.alpha = ALPHA_OVERLAY
+        val startAlpha = defaultAlphaFor(currentMode)
+        binding.alphaBar.value = startAlpha
+        renderer.alpha = startAlpha
         torchOn = false
         renderer.blendMode = currentMode
         applyRatio()
@@ -459,6 +460,19 @@ class MainActivity : AppCompatActivity() {
         binding.zoomRow.removeAllViews()
         zoomViews.clear()
 
+        // 胶囊区域整体拦下触摸：点两个档位之间的空隙不会穿透到取景框误触对焦
+        binding.zoomPill.isClickable = true
+        binding.zoomPill.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                binding.zoomPill.animate().alpha(0.72f).setDuration(80).start()
+            } else if (ev.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+            ) {
+                binding.zoomPill.animate().alpha(0.5f).setDuration(120).start()
+            }
+            true
+        }
+
         // 圆形倍数按钮：0.5 / 1 / 2 / 3 / 6，点按直接切档
         zoomChips.forEach { ratio ->
             val chip = TextView(this).apply {
@@ -470,9 +484,10 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(0xCCFFFFFF.toInt())
                 setOnClickListener { applyZoom(ratio) }
             }
-            binding.zoomRow.addView(chip, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
+            // 触摸热区 33dp，比视觉圆形略大，手指按偏一点也不会漏到取景框
+            binding.zoomRow.addView(chip, LinearLayout.LayoutParams(dp(33), dp(33)).apply {
+                marginStart = dp(0)
+                marginEnd = dp(0)
             })
             zoomViews.add(chip)
         }
@@ -487,9 +502,9 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { resetShooting() }
         }
         resetButton = reset
-        binding.zoomRow.addView(reset, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
-            marginStart = dp(5)
-            marginEnd = dp(2)
+        binding.zoomRow.addView(reset, LinearLayout.LayoutParams(dp(33), dp(33)).apply {
+            marginStart = dp(3)
+            marginEnd = dp(0)
         })
 
         refreshZoomChips()
@@ -498,6 +513,10 @@ class MainActivity : AppCompatActivity() {
     private fun selectMode(mode: Int) {
         currentMode = mode
         renderer.blendMode = mode
+        // 每个模式配一个「一选就有力度」的默认强度，用户仍可自由拖动
+        val def = defaultAlphaFor(mode)
+        renderer.alpha = def
+        binding.alphaBar.value = def
         refreshModeChips()
         centerModeChip(mode)
         updateStageText()
@@ -1145,9 +1164,7 @@ class MainActivity : AppCompatActivity() {
         retake()
         applyZoom(1f)
         applyExposure(0)
-        binding.alphaBar.value = ALPHA_OVERLAY
-        renderer.alpha = ALPHA_OVERLAY
-        // 重置后回到默认混合模式「正常」，并让它停在快门正上方
+        // 重置后回到默认混合模式「正常」，强度同步回到该模式的默认值
         selectMode(0)
     }
 
@@ -1335,6 +1352,19 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ALPHA_OVERLAY = 0.50f
+
+        /** 每个混合模式的推荐强度：模式一换就有力度，不再是所有模式都 50% */
+        private fun defaultAlphaFor(mode: Int): Float = when (mode) {
+            2 -> 1.00f   // 正片叠底：要压到 100% 才有密度
+            1 -> 0.60f   // 滤色
+            3 -> 0.75f   // 柔光
+            4 -> 0.65f   // 叠加
+            8 -> 0.55f   // 强光
+            5 -> 0.70f   // 变亮
+            6 -> 0.70f   // 深色
+            7 -> 0.80f   // 颜色加深
+            else -> ALPHA_OVERLAY  // 正常
+        }
         private const val STAGE_FIRST = 0
         private const val STAGE_SECOND = 1
         private const val STAGE_RESULT = 2

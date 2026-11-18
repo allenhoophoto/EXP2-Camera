@@ -1,5 +1,5 @@
 #extension GL_OES_EGL_image_external : require
-precision mediump float;
+precision highp float;
 
 uniform samplerExternalOES uTexCamera;
 uniform sampler2D uTexOverlay;
@@ -34,7 +34,7 @@ vec3 blendColor(float mode, vec3 b, vec3 o) {
     } else if (mode < 6.5) {
         return min(b, o);                       // 深色
     } else if (mode < 7.5) {
-        vec3 denom = max(b, vec3(0.004));
+        vec3 denom = max(b, vec3(0.06));
         return clamp(1.0 - (1.0 - o) / denom, 0.0, 1.0);   // 颜色加深
     } else {
         // 强光：以底图为基准，底图过半个区提亮、过暗半区压暗
@@ -76,7 +76,12 @@ void main() {
         vec2 ouv = (vOverlayUV - 0.5 - uOffset) / uZoom + 0.5;
         if (ouv.x >= 0.0 && ouv.x <= 1.0 && ouv.y >= 0.0 && ouv.y <= 1.0) {
             vec3 over = texture2D(uTexOverlay, ouv).rgb;
-            color = mix(cam, blendColor(uBlendMode, cam, over), uAlpha);
+            // 方向与成品一致：底=第一张(over)，叠加=实时画面(cam)
+            vec3 blended = blendColor(uBlendMode, over, cam);
+            // 强度混合放到线性光里做：gamma 空间直接 mix 会把画面抹成灰雾
+            vec3 camLin = pow(max(cam, 0.0), vec3(2.2));
+            vec3 blnLin = pow(max(blended, 0.0), vec3(2.2));
+            color = pow(mix(camLin, blnLin, clamp(uAlpha, 0.0, 1.0)), vec3(1.0 / 2.2));
         }
     }
 
