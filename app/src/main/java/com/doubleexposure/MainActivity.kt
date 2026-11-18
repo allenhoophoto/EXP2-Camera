@@ -110,12 +110,9 @@ class MainActivity : AppCompatActivity() {
 
     // 比例
     // 竖排顺序：3:4 → 4:3 → 1:1 → 16:9 → 9:16
+    // 比例暂时只保留 3:4，其余选项先去掉（点按比例键不再切换）
     private val ratioOptions = listOf(
-        Triple(3, 4, "3:4"),
-        Triple(4, 3, "4:3"),
-        Triple(1, 1, "1:1"),
-        Triple(16, 9, "16:9"),
-        Triple(9, 16, "9:16")
+        Triple(3, 4, "3:4")
     )
     private var ratioIndex = 0
 
@@ -353,6 +350,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
+        // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
+        tintIcon(binding.btnGrid, gridOn)
+        tintIcon(binding.btnFlash, torchOn)
+        tintIcon(binding.btnRatio, false)
+        tintIcon(binding.btnEv, false)
         binding.btnEv.contentDescription = "添加图片"
         binding.btnEv.setOnClickListener {
             binding.evPanel.visibility = View.GONE

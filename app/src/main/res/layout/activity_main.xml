@@ -24,7 +24,7 @@
             android:layout_width="0dp"
             android:layout_height="42dp"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="@string/label_flash"
             android:scaleType="centerInside"
             android:src="@drawable/ic_flash" />
@@ -34,7 +34,7 @@
             android:layout_width="0dp"
             android:layout_height="42dp"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="@string/label_grid"
             android:scaleType="centerInside"
             android:src="@drawable/ic_grid" />
@@ -44,7 +44,7 @@
             android:layout_width="0dp"
             android:layout_height="42dp"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="@string/label_ratio"
             android:scaleType="centerInside"
             android:src="@drawable/ic_ratio" />
@@ -54,7 +54,7 @@
             android:layout_width="0dp"
             android:layout_height="42dp"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@android:color/transparent"
             android:contentDescription="添加图片"
             android:scaleType="centerInside"
             android:src="@drawable/ic_image" />
