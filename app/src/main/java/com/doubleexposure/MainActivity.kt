@@ -433,6 +433,9 @@ class MainActivity : AppCompatActivity() {
             onNearestIndex = { i -> modeEntries.getOrNull(i)?.let { selectMode(it.first, recenter = false) } }
             onDoubleTap = { toggleAlphaPanel() }
         }
+        // 程度调节栏常驻：进相机即可见、可直接拖，不需要双击唤出
+        binding.alphaPanel.visibility = View.VISIBLE
+        binding.alphaPanel.alpha = 1f
         binding.modeScroll.post {
             val pad = ((binding.modeScroll.width - dp(74)) / 2).coerceAtLeast(0)
             binding.modeRow.setPadding(pad, 0, pad, 0)
@@ -505,16 +508,11 @@ class MainActivity : AppCompatActivity() {
         updateStageText()
     }
 
-    /** 双击模式文字弹出的叠加程度条 */
+    /** 叠加程度条常驻：双击只保证可见，不再收起 */
     private fun toggleAlphaPanel() {
-        val show = binding.alphaPanel.visibility != View.VISIBLE
-        if (show) {
-            binding.evPanel.visibility = View.GONE
-            tintIcon(binding.btnEv, false)
-            showAlphaPanel()
-        } else {
-            hideAlphaPanel()
-        }
+        binding.evPanel.visibility = View.GONE
+        tintIcon(binding.btnEv, false)
+        showAlphaPanel()
     }
 
     /** 叠加程度条：120ms 淡入 + 轻微上移，避免硬切 */
@@ -532,14 +530,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hideAlphaPanel() {
+        // 程度条常驻：不再随拍摄状态收起，保持可见可拖
         val panel = binding.alphaPanel
-        if (panel.visibility != View.VISIBLE) return
         panel.animate().cancel()
-        panel.animate().alpha(0f).setDuration(90).withEndAction {
-            panel.visibility = View.GONE
-            panel.alpha = 1f
-            panel.translationY = 0f
-        }.start()
+        panel.visibility = View.VISIBLE
+        panel.alpha = 1f
+        panel.translationY = 0f
     }
 
     /** 把指定模式滚到屏幕正中（快门正上方），140ms 轻动画 */
@@ -1154,7 +1150,7 @@ class MainActivity : AppCompatActivity() {
         renderer.resetTransform()
         stage = STAGE_FIRST
         updateUi()
-        binding.alphaPanel.visibility = View.GONE
+        binding.alphaPanel.visibility = View.VISIBLE
         // 合成走 CPU + IO 线程：不占 GL/主线程，取景不会冻住
         ioExecutor.execute {
             val result = PhotoBlender.blend(base, overlay, mode, alpha, zoom, offsetX, offsetY)
@@ -1283,7 +1279,7 @@ class MainActivity : AppCompatActivity() {
         binding.ivThumb.setImageBitmap(null)
         binding.ivThumb.visibility = View.GONE
         binding.tvPlus.visibility = View.VISIBLE
-        binding.alphaPanel.visibility = View.GONE
+        binding.alphaPanel.visibility = View.VISIBLE
         stage = STAGE_FIRST
         updateUi()
     }
@@ -1355,12 +1351,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStageText() {
-        val modeName = modeEntries.firstOrNull { it.first == currentMode }?.second ?: ""
-        binding.tvStage.text = when (stage) {
-            STAGE_FIRST -> getString(R.string.stage_first)
-            STAGE_SECOND -> getString(R.string.stage_second) + " · " + modeName
-            else -> getString(R.string.stage_first)
-        }
+        // 「第N张」拍摄提示整条移除，界面不再出现阶段文字
+        binding.tvStage.visibility = View.GONE
     }
 
     // ---------------------------------------------------------------- 手势
