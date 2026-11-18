@@ -318,3 +318,15 @@
 3. 删除 `switchModeBy`/`lastModeSwitch` 节流；`centerModeChip` 改为 140ms `scrollToIndex`。
 4. 兼容相册编辑器：保留 `onSwipeSwitch` 旧语义，未接入新回调时行为与之前完全一致。
 真机验证：点「强光」立即居中选中；左滑 300px 连过 2 档落到「深色」并吸附；双击弹程度条无延迟；重置回「正常」居中。
+
+## 去除 App 内相册查看 + 0.5x→1x 跳切缓解
+1. 相册入口重写（移除 ViewerActivity 入口与 viewerLauncher）：
+   - 点按左下缩略图 → 打开**最新一张成片**（查 MediaStore `Pictures/DoubleExposure%` 最新一条，交给系统查看器打开）
+   - 长按缩略图 → 打开**系统相册**浏览本地照片
+   - 不再进入 App 内的作品浏览页，也没有历史作品列表
+2. 0.5x→1x：诊断到 `CONTROL_ZOOM_RATIO_RANGE = 0.6..20`，说明 0.5x/1x 是同一条逻辑相机的 ratio 变化，
+   1.0 附近的物理镜头融合由 HAL 内部完成。原实现跨 1.05 时套了 480ms 动画 + 0.22 黑幕
+   （`playLensVeil`），黑幕瞬间压暗本身就是一次「闪跳」。改为：跨 1.0 时**不再压暗**，
+   时长 380ms，曲线换成前段快速拉起 + 末端极缓（PathInterpolator 0.16,0.90,0.82,0.99），
+   让 HAL 完成融合的瞬间画面几乎静止。1x→2.5x→长焦的跨镜头仍保留原 480ms + 黑幕。
+3. 另外在 onReady 里记录真实变焦范围（`lifeLog("onReady zoomRange=…")`），便于后续核对焦段映射。

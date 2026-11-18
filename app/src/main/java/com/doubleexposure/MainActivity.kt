@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.media.AudioManager
 import android.os.Build
+import android.provider.MediaStore
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -172,13 +173,6 @@ class MainActivity : AppCompatActivity() {
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
-
-    private val viewerLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-            if (r.resultCode == RESULT_OK) {
-                r.data?.data?.let { uri -> onPickedImage(uri) }
-            }
-        }
 
     private val pickImageLauncher =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
@@ -357,11 +351,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlash.setOnClickListener { toggleTorch() }
         binding.btnPick.postDelayed({ refreshAlbumThumb() }, 260)
 
-        binding.btnPick.setOnClickListener {
-            // 相册进入查看模式；查看页里可再选图或进蒙版编辑
-            viewerLauncher.launch(Intent(this, ViewerActivity::class.java))
-            @Suppress("DEPRECATION")
-            overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
+        // 相册入口只保留两个：点按查看最新一张成片，长按进入系统相册看本地照片
+        binding.btnPick.setOnClickListener { openLatestSavedPhoto() }
+        binding.btnPick.setOnLongClickListener {
+            openSystemGallery()
+            true
         }
 
         binding.alphaBar.value = ALPHA_OVERLAY
@@ -573,13 +567,20 @@ class MainActivity : AppCompatActivity() {
             applyZoomRaw(target)
             return
         }
-        val crossLens = (from < 2.5f) != (target < 2.5f) || (from < 1.05f) != (target < 1.05f)
-        val dur = if (crossLens) 480L else 320L
-        if (crossLens) playLensVeil(dur)
+        val ultraCross = (from < 1.05f) != (target < 1.05f)
+        val crossLens = (from < 2.5f) != (target < 2.5f) || ultraCross
+        // 0.5x<->1x：HAL 会在 1.0 附近硬切物理镜头，不能再压暗幕（那本身就是一次闪跳），
+        // 改为稍长时间 + 末端极缓的曲线，让镜头切换发生在几乎静止的画面上
+        val dur = if (ultraCross) 380L else if (crossLens) 480L else 320L
+        if (crossLens && !ultraCross) playLensVeil(dur)
         zoomAnimator?.cancel()
         zoomAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
             duration = dur
-            interpolator = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
+            // 前段快速拉起、后段极缓：镜头融合完成的瞬间画面几乎静止，跳感最弱
+            interpolator = if (ultraCross)
+                android.view.animation.PathInterpolator(0.16f, 0.90f, 0.82f, 0.99f)
+            else
+                android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
             addUpdateListener { anim ->
                 rawZoomWrite = true
                 applyZoomRaw(anim.animatedValue as Float)
@@ -767,7 +768,7 @@ class MainActivity : AppCompatActivity() {
                 hasFlashUnit = hasFlash
                 cameraReady = true
                 errorRetry = 0
-                lifeLog("onReady")
+                lifeLog("onReady zoomRange=" + zoomMinRatio + ".." + zoomMaxRatio)
                 appliedZoom = -1f
                 applyZoom(currentZoom)
                 applyExposure(currentEvTenths)
@@ -1094,6 +1095,50 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 相册小圆片在没有进行中的拍摄时，显示最近一张已保存的作品 */
+    /** 打开最新一张成片：查系统 MediaStore 里本 App 的目录，取最新一条 */
+    private fun openLatestSavedPhoto() {
+        val uri = latestSavedUri()
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (uri != null) {
+                setDataAndType(uri, "image/*")
+            } else {
+                type = "image/*"
+            }
+        }
+        runCatching { startActivity(view) }
+            .onFailure { openSystemGallery() }
+    }
+
+    private fun openSystemGallery() {
+        val gallery = Intent(Intent.ACTION_VIEW).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_DEFAULT)
+        }
+        runCatching { startActivity(gallery) }
+    }
+
+    private fun latestSavedUri(): Uri? {
+        val projection = arrayOf(MediaStore.Images.Media._ID)
+        val cursor = runCatching {
+            contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?",
+                arrayOf("Pictures/DoubleExposure%"),
+                MediaStore.Images.Media.DATE_ADDED + " DESC"
+            )
+        }.getOrNull() ?: return null
+        cursor.use { c ->
+            if (c.moveToFirst()) {
+                return android.content.ContentUris.withAppendedId(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)
+                )
+            }
+        }
+        return null
+    }
+
     private fun refreshAlbumThumb() {
         if (stage != STAGE_FIRST || baseBitmap != null) return
         val work = com.doubleexposure.util.WorkStore.latest(applicationContext)
