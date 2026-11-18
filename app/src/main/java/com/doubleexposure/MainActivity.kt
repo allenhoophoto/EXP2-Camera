@@ -72,9 +72,9 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var lastLon: Double? = null
     // 布局节奏：左右边距统一 66px；底部三块整体上移并收紧纵向间距
     private val EDGE_PX = 66
-    private val STRIP_GAP = 58   // 取景框 → 程度条
-    private val INNER_GAP = 58   // 程度条 → 模式文字 / 模式文字 → 快门组
-    private val BOTTOM_GAP = 100 // 快门组 → 屏幕底
+    private val STRIP_GAP = 48   // 取景框 → 程度条
+    private val INNER_GAP = 48   // 程度条 → 模式文字 / 模式文字 → 快门组
+    private val BOTTOM_GAP = 137 // 快门组 → 屏幕底
 
     private var hasFlashUnit = false
 
@@ -361,13 +361,12 @@ class MainActivity : AppCompatActivity() {
             lp.topMargin = STRIP_GAP
             binding.alphaPanel.layoutParams = lp
         }
-        // 模式文字块：底部内边距 31px，使「程度条→文字」「文字→快门组」两段间隙都等于 GAP_PX
-        binding.modeScroll.setPadding(
-            binding.modeScroll.paddingLeft,
-            0,
-            binding.modeScroll.paddingRight,
-            31
-        )
+        // 模式文字块固定高度 109px：文字上下各留 INNER_GAP
+        binding.modeScroll.setPadding(binding.modeScroll.paddingLeft, 0, binding.modeScroll.paddingRight, 0)
+        (binding.modeScroll.layoutParams as LinearLayout.LayoutParams).also { lp ->
+            lp.height = 109
+            binding.modeScroll.layoutParams = lp
+        }
 
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
         tintIcon(binding.btnGrid, gridOn)
