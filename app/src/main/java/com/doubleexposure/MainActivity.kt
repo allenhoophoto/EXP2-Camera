@@ -648,16 +648,46 @@ class MainActivity : AppCompatActivity() {
         val want = if (target >= 5.5f) PERISCOPE_ID else "0"
         if (want == engineCameraId) return
         val surf = renderer.surface ?: return
-        val old = engine
-        engine = null
-        cameraReady = false
         switchingLens = true
-        runCatching { old?.release() }
-        lifeLog("lensSwitch -> " + want)
-        binding.root.postDelayed({
-            startEngine(surf, want)
-            binding.root.postDelayed({ switchingLens = false }, 900)
-        }, 400)
+        var done = false
+        val doSwitch = {
+            if (!done) {
+                done = true
+                val old = engine
+                engine = null
+                cameraReady = false
+                runCatching { old?.release() }
+                lifeLog("lensSwitch -> " + want)
+                binding.root.postDelayed({
+                    startEngine(surf, want)
+                    binding.root.postDelayed({ switchingLens = false }, 900)
+                }, 400)
+            }
+        }
+        // 先冻结上一路画面，等新镜头首帧到了再淡出，掩盖换设备的空窗
+        grabViewportSnapshot { bmp ->
+            if (!isFinishing && !isDestroyed && bmp != null) runOnUiThread {
+                val iv = binding.dissolveView
+                iv.setImageBitmap(bmp)
+                iv.alpha = 1f
+                iv.visibility = View.VISIBLE
+            }
+            runOnUiThread { doSwitch() }
+        }
+        // 抓帧失败或超时也不能卡住变焦
+        binding.root.postDelayed({ doSwitch() }, 150)
+    }
+
+    private fun endDissolve() {
+        val iv = binding.dissolveView
+        if (iv.visibility != View.VISIBLE) return
+        iv.animate().cancel()
+        iv.animate().alpha(0f).setDuration(260).withEndAction {
+            if (iv.alpha <= 0.05f) {
+                iv.visibility = View.GONE
+                iv.setImageDrawable(null)
+            }
+        }.start()
     }
 
     private val camZoomCommit = Runnable {
@@ -883,6 +913,9 @@ class MainActivity : AppCompatActivity() {
                 cameraReady = true
                 errorRetry = 0
                 lifeLog("onReady zoomRange=" + zoomMinRatio + ".." + zoomMaxRatio)
+                if (binding.dissolveView.visibility == View.VISIBLE) {
+                    binding.root.postDelayed({ endDissolve() }, 120)
+                }
                 appliedZoom = -1f
                 applyZoom(currentZoom)
                 applyExposure(currentEvTenths)

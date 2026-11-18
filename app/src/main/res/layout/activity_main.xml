@@ -93,6 +93,19 @@
         app:layout_constraintStart_toStartOf="@id/glView"
         app:layout_constraintTop_toTopOf="@id/glView" />
 
+    <!-- 跨镜头变焦叠化：切换瞬间冻结上一路画面，新路首帧到了再淡出 -->
+    <ImageView
+        android:id="@+id/dissolveView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:alpha="0"
+        android:scaleType="centerCrop"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@id/glView"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView"
+        app:layout_constraintTop_toTopOf="@id/glView" />
+
     <!-- 从相册返回时先盖上一张旧画面，等相机首帧到了再淡出，避免黑屏/卡顿感 -->
     <ImageView
         android:id="@+id/returnCover"
