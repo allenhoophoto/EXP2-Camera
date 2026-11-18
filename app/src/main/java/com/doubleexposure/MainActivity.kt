@@ -350,6 +350,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
+        // 底部整组（程度条 / 模式行 / 快门·相册·翻转）整体上移 15px
+        binding.alphaPanel.translationY = -15f
+        binding.modeScroll.translationY = -15f
+        binding.shutterRow.translationY = -15f
+
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
         tintIcon(binding.btnGrid, gridOn)
         tintIcon(binding.btnFlash, torchOn)
