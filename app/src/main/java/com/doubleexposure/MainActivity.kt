@@ -358,8 +358,8 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
-        binding.alphaBar.value = ALPHA_OVERLAY
-        binding.alphaBar.onValueChanged = { v ->
+        binding.alphaWheel.value = ALPHA_OVERLAY
+        binding.alphaWheel.onValueChanged = { v ->
             renderer.alpha = v
         }
 
@@ -372,7 +372,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        binding.alphaBar.value = ALPHA_OVERLAY
+        binding.alphaWheel.value = ALPHA_OVERLAY
         renderer.alpha = ALPHA_OVERLAY
         torchOn = false
         renderer.blendMode = currentMode
@@ -495,11 +495,38 @@ class MainActivity : AppCompatActivity() {
     /** 双击模式文字弹出的叠加程度条 */
     private fun toggleAlphaPanel() {
         val show = binding.alphaPanel.visibility != View.VISIBLE
-        binding.alphaPanel.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             binding.evPanel.visibility = View.GONE
             tintIcon(binding.btnEv, false)
+            showAlphaPanel()
+        } else {
+            hideAlphaPanel()
         }
+    }
+
+    /** 叠加程度条：120ms 淡入 + 轻微上移，避免硬切 */
+    private fun showAlphaPanel() {
+        val panel = binding.alphaPanel
+        val dy = 7f * resources.displayMetrics.density
+        if (panel.visibility != View.VISIBLE) {
+            panel.visibility = View.VISIBLE
+            panel.alpha = 0f
+            panel.translationY = dy
+        }
+        panel.animate().cancel()
+        panel.animate().alpha(1f).translationY(0f).setDuration(120)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    private fun hideAlphaPanel() {
+        val panel = binding.alphaPanel
+        if (panel.visibility != View.VISIBLE) return
+        panel.animate().cancel()
+        panel.animate().alpha(0f).setDuration(90).withEndAction {
+            panel.visibility = View.GONE
+            panel.alpha = 1f
+            panel.translationY = 0f
+        }.start()
     }
 
     /** 把指定模式滚到屏幕正中（快门正上方），140ms 轻动画 */
@@ -876,12 +903,12 @@ class MainActivity : AppCompatActivity() {
         if (stageNow == STAGE_FIRST) {
             stage = STAGE_SECOND
             updateUi()
-            binding.alphaPanel.visibility = View.VISIBLE
+            showAlphaPanel()
         } else {
             stage = STAGE_FIRST
             renderer.setOverlayBitmap(null)
             updateUi()
-            binding.alphaPanel.visibility = View.GONE
+            hideAlphaPanel()
         }
         // 抓帧请求排队串行处理，避免连按时后一张覆盖前一张
         shotQueue.addLast(stageNow)
@@ -1166,7 +1193,7 @@ class MainActivity : AppCompatActivity() {
         retake()
         applyZoom(1f)
         applyExposure(0)
-        binding.alphaBar.value = ALPHA_OVERLAY
+        binding.alphaWheel.value = ALPHA_OVERLAY
         renderer.alpha = ALPHA_OVERLAY
         // 重置后回到默认混合模式「正常」，并让它停在快门正上方
         selectMode(0)
