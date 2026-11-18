@@ -73,23 +73,6 @@ object PhotoBlender {
         return result
     }
 
-    // sRGB <-> 线性光 查表：12MP 上逐像素做 pow 太慢，查表几乎零成本
-    private val SRGB2LIN = FloatArray(256) { i ->
-        Math.pow(i / 255.0, 2.2).toFloat()
-    }
-    private val LIN2SRGB = (0..4095).map { i ->
-        (Math.pow(i / 4095.0, 1.0 / 2.2) * 255.0 + 0.5).toInt().coerceIn(0, 255)
-    }.toIntArray()
-    private val FLOAT2LIN = FloatArray(1024) { i ->
-        Math.pow(i / 1023.0, 2.2).toFloat()
-    }
-
-    private fun srgbToLin(v: Float): Float =
-        FLOAT2LIN[(v.coerceIn(0f, 1f) * 1023f).toInt()]
-
-    private fun linToSrgb(v: Float): Int =
-        LIN2SRGB[(v.coerceIn(0f, 1f) * 4095f).toInt()]
-
     private fun mixChannel(bc: Int, oc: Int, mode: Int, alpha: Float): Int {
         val b = bc / 255f
         val o = oc / 255f
@@ -106,15 +89,13 @@ object PhotoBlender {
             5 -> Math.max(b, o)                                             // 变亮
             6 -> Math.min(b, o)                                             // 深色
             7 -> {                                                          // 颜色加深
-                val denom = Math.max(b, 0.06f)
+                val denom = Math.max(b, 0.004f)
                 (1f - (1f - o) / denom).coerceIn(0f, 1f)
             }
             8 -> if (o >= 0.5f) 1f - 2f * (1f - o) * (1f - b) else 2f * o * b   // 强光
             else -> o
         }
-        // 强度混合在线性光里做，与着色器一致：暗部不发灰、亮部不发白
-        val bLin = srgbToLin(b)
-        val blLin = srgbToLin(blended)
-        return linToSrgb(bLin + (blLin - bLin) * alpha)
+        val mixed = b + (blended - b) * alpha
+        return (mixed.coerceIn(0f, 1f) * 255f).toInt()
     }
 }
