@@ -459,6 +459,19 @@ class MainActivity : AppCompatActivity() {
         binding.zoomRow.removeAllViews()
         zoomViews.clear()
 
+        // 胶囊区域整体拦下触摸：点两个档位之间的空隙不会穿透到取景框误触对焦
+        binding.zoomPill.isClickable = true
+        binding.zoomPill.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                binding.zoomPill.animate().alpha(0.72f).setDuration(80).start()
+            } else if (ev.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+            ) {
+                binding.zoomPill.animate().alpha(0.5f).setDuration(120).start()
+            }
+            true
+        }
+
         // 圆形倍数按钮：0.5 / 1 / 2 / 3 / 6，点按直接切档
         zoomChips.forEach { ratio ->
             val chip = TextView(this).apply {
@@ -470,9 +483,10 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(0xCCFFFFFF.toInt())
                 setOnClickListener { applyZoom(ratio) }
             }
-            binding.zoomRow.addView(chip, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
+            // 触摸热区 33dp，比视觉圆形略大，手指按偏一点也不会漏到取景框
+            binding.zoomRow.addView(chip, LinearLayout.LayoutParams(dp(33), dp(33)).apply {
+                marginStart = dp(0)
+                marginEnd = dp(0)
             })
             zoomViews.add(chip)
         }
@@ -487,9 +501,9 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { resetShooting() }
         }
         resetButton = reset
-        binding.zoomRow.addView(reset, LinearLayout.LayoutParams(dp(27), dp(27)).apply {
-            marginStart = dp(5)
-            marginEnd = dp(2)
+        binding.zoomRow.addView(reset, LinearLayout.LayoutParams(dp(33), dp(33)).apply {
+            marginStart = dp(3)
+            marginEnd = dp(0)
         })
 
         refreshZoomChips()
