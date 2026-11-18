@@ -620,7 +620,9 @@ class MainActivity : AppCompatActivity() {
 
     /** 变焦：构图先用 GPU 裁切一步到位，相机变焦延迟 ~110ms 再下发，避免拖动时把请求打爆 */
     private fun applyZoom(ratio: Float) {
+        lifeLog("applyZoom r=" + ratio + " caller=" + Throwable().stackTrace.getOrNull(1)?.let { it.className.substringAfterLast('.') + "." + it.methodName })
         val target = ratio.coerceIn(zoomMin, zoomMax)
+        ensureLensForZoom(target)
         val cam = if (appliedZoom > 0f) appliedZoom else target
         // 连续手势（捏合/拖动）里每帧都会进来，这时才需要把请求往后压一压
         val continuous = (android.os.SystemClock.uptimeMillis() - lastZoomCallAt) < 200L
@@ -641,6 +643,64 @@ class MainActivity : AppCompatActivity() {
         else binding.root.postDelayed(camZoomCommit, 110)
     }
 
+    /** 6x 用常驻的第二路（物理潜望）；0.6~3x 用逻辑多摄。只切纹理，不重开相机 */
+    private fun ensureLensForZoom(target: Float) {
+        if (isFrontCamera) return
+        val wantSecond = target >= 5.5f && camera2Ready
+        if (wantSecond && !camera2Ready) return
+        if (wantSecond == renderer.useSecondCamera) return
+        renderer.useSecondCamera = wantSecond
+        renderer.startCrossFade(150f)
+        engineBaseZoom = if (wantSecond) PERISCOPE_EQUIV else 1f
+        appliedZoom = -1f
+        bridgeActive = false
+        renderer.previewZoom = 1f
+        if (wantSecond) engine2?.setZoom(target / PERISCOPE_EQUIV) else engine?.setZoom(target)
+        lifeLog("streamSwitch second=" + wantSecond + " target=" + target + " ready2=" + camera2Ready)
+    }
+
+    /** 第二路：物理潜望常驻出流，6x 只是换纹理，切换当帧完成 */
+    private fun startSecondEngine() {
+        if (engine2 != null) return
+        renderer.recreateCamera2Surface(1920, 1440) { surf ->
+            if (isFinishing || isDestroyed) return@recreateCamera2Surface
+            val e = com.doubleexposure.camera.Camera2Engine(this, PERISCOPE_ID)
+            engine2 = e
+            e.onAppliedState = { z, _ ->
+                runOnUiThread { if (renderer.useSecondCamera) onCameraState(z * PERISCOPE_EQUIV, null) }
+            }
+            e.listener = object : com.doubleexposure.camera.Camera2Engine.Listener {
+                override fun onReady(
+                    previewW: Int, previewH: Int, sensorOrientation: Int, mirror: Boolean,
+                    zoomMinRatio: Float, zoomMaxRatio: Float,
+                    evMinIndexValue: Int, evMaxIndexValue: Int, evStepValue: Float, hasFlash: Boolean
+                ) {
+                    camera2Ready = true
+                    e.setZoom(currentZoom / PERISCOPE_EQUIV)
+                    applyExposure(currentEvTenths)
+                    lifeLog("camera2 ready " + previewW + "x" + previewH)
+                }
+
+                override fun onError(msg: String) {
+                    lifeLog("camera2 error " + msg)
+                    camera2Ready = false
+                    engine2 = null
+                    runCatching { e.release() }
+                    if (renderer.useSecondCamera) {
+                        renderer.useSecondCamera = false
+                        engineBaseZoom = 1f
+                        appliedZoom = -1f
+                        engine?.setZoom(currentZoom)
+                    }
+                    binding.root.postDelayed({
+                        if (!isFinishing && !isDestroyed) startSecondEngine()
+                    }, 1500)
+                }
+            }
+            e.start(surf, 1920, 1440, false) { }
+        }
+    }
+
     private val camZoomCommit = Runnable {
         val r = pendingCamZoom ?: return@Runnable
         pendingCamZoom = null
@@ -651,8 +711,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 相机真的切到目标比例/目标镜头后，撤掉 GPU 补偿：构图不变，画质回到原生 */
-    private fun onCameraState(appliedZ: Float, phys: String?) {
+    private fun onCameraState(rawZ: Float, phys: String?) {
         if (!bridgeActive) return
+        val appliedZ = rawZ * engineBaseZoom
         val expectPhys = when {
             bridgeTarget < 0.95f -> "3"
             bridgeTarget < 2.4f -> "2"
@@ -686,7 +747,8 @@ class MainActivity : AppCompatActivity() {
     private fun applyZoomRaw(target: Float, force: Boolean = false) {
         if (!force && kotlin.math.abs(target - appliedZoom) < 0.01f) return
         appliedZoom = target
-        engine?.setZoom(target)
+        if (renderer.useSecondCamera) engine2?.setZoom(target / PERISCOPE_EQUIV)
+        else engine?.setZoom(target)
     }
 
     /** 拖动期间用焦距环里的居中数字代替档位按钮，读数实时跟手 */
@@ -713,6 +775,7 @@ class MainActivity : AppCompatActivity() {
         val ev = t / 10f
         val raw = if (evStep > 0f) (ev / evStep).roundToInt() else 0
         engine?.setEvComp(raw.coerceIn(evMinIndex, evMaxIndex))
+        engine2?.setEvComp(raw.coerceIn(evMinIndex, evMaxIndex))
         suppressSeek = true
         binding.seekEv.progress = (t - evMinTenths).coerceAtLeast(0)
         suppressSeek = false
@@ -814,9 +877,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startEngine(surface: android.view.Surface) {
-        lifeLog("startEngine engineNull=" + (engine == null))
+        startEngineReal(surface)
+    }
+
+    private var engine2: com.doubleexposure.camera.Camera2Engine? = null
+    private var camera2Ready = false
+    private var engineCameraId = "0"
+    /** 物理潜望独立成像时的等效倍率（相对主摄 22.9mm） */
+    private var engineBaseZoom = 1f
+    private var lastPreviewW = 1920
+    private var lastPreviewH = 1440
+    private var switchingLens = false
+
+    private fun startEngineReal(surface: android.view.Surface, camId: String = engineCameraId) {
+        lifeLog("startEngine engineNull=" + (engine == null) + " cam=" + camId)
         if (engine != null) return
-        val e = com.doubleexposure.camera.Camera2Engine(this)
+        engineCameraId = camId
+        engineBaseZoom = if (camId == PERISCOPE_ID) PERISCOPE_EQUIV else 1f
+        val e = com.doubleexposure.camera.Camera2Engine(this, camId)
         engine = e
         e.onAppliedState = { z, phys -> runOnUiThread { onCameraState(z, phys) } }
         e.listener = object : com.doubleexposure.camera.Camera2Engine.Listener {
@@ -839,8 +917,12 @@ class MainActivity : AppCompatActivity() {
                 renderer.flipVertical = mirror
                 renderer.setPreviewBufferSize(previewW, previewH)
                 renderer.setCameraFrameSize(previewW, previewH)
-                zoomMin = zoomMinRatio
-                zoomMax = zoomMaxRatio
+                if (camId != PERISCOPE_ID) {
+                    zoomMin = zoomMinRatio
+                    zoomMax = zoomMaxRatio
+                }
+                lastPreviewW = previewW
+                lastPreviewH = previewH
                 evMinIndex = evMinIndexValue
                 evMaxIndex = evMaxIndexValue
                 evStep = evStepValue
@@ -854,6 +936,7 @@ class MainActivity : AppCompatActivity() {
                 appliedZoom = -1f
                 applyZoom(currentZoom)
                 applyExposure(currentEvTenths)
+                startSecondEngine()
             }
 
             override fun onError(msg: String) {
@@ -893,6 +976,13 @@ class MainActivity : AppCompatActivity() {
         setAeLock(false)
         flipping = true
         isFrontCamera = !isFrontCamera
+        renderer.useSecondCamera = false
+        engineBaseZoom = 1f
+        camera2Ready = false
+        runCatching { engine2?.release() }
+        engine2 = null
+        engineCameraId = "0"
+        engineBaseZoom = 1f
         renderer.resetTransform()
         cameraReady = false
         binding.glView.scaleX = 1f
@@ -943,6 +1033,8 @@ class MainActivity : AppCompatActivity() {
     private var camZoomRamp: Runnable = Runnable { }
     private var lastZoomCallAt = 0L
     private var rampToken = 0
+    private var probeDone = false
+    private var pendingSurface: android.view.Surface? = null
     private var bridgeArmedAt = 0L
 
     /** MediaActionSound.SOUND_TYPE_SHUTTER 的常量值（0），直接引用常量在某些 SDK 版本下解析失败 */
@@ -1030,7 +1122,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        val eng = engine
+        val eng = if (renderer.useSecondCamera) (engine2 ?: engine) else engine
         if (eng == null) {
             fallback()
             return
@@ -1501,6 +1593,9 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val PERISCOPE_ID = "5"
+        const val PERISCOPE_EQUIV = 5.734f
+
         private const val ALPHA_OVERLAY = 0.50f
         private const val STAGE_FIRST = 0
         private const val STAGE_SECOND = 1

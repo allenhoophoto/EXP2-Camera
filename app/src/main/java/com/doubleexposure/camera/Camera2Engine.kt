@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 按快门不再切换会话（预览不会中断），只是额外发一条 STILL_CAPTURE 请求，
  * 拿到的就是满传感器的原始 JPEG（4096×3072，质量 98，带完整 EXIF）。
  */
-class Camera2Engine(context: Context) {
+class Camera2Engine(context: Context, private val forcedCameraId: String? = null) {
 
     private val appContext = context.applicationContext
 
@@ -169,7 +169,6 @@ class Camera2Engine(context: Context) {
                 val zrS = if (zr != null) "${zr.lower}..${zr.upper}" else "-"
                 val zoomMax = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) }.getOrNull()
                 val logical = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.LOGICAL_MULTI_CAMERA_SENSOR_SYNC_TYPE) }.getOrNull()
-                sb.append("$tag focal=$focal size=$size diag=${String.format(java.util.Locale.US, "%.2f", diag)} eq35=$eq zoomRatio=$zrS maxDigital=$zoomMax sync=$logical\n")
             }
             sb.append("logicalId=$id\n")
             desc("LOGICAL", c)
@@ -190,7 +189,7 @@ class Camera2Engine(context: Context) {
         lastOnStarted = onStarted
         closeInternal()
         val mgr = manager()
-        val id = pickCameraId(mgr)
+        val id = forcedCameraId ?: pickCameraId(mgr)
         if (id == null) {
             listener?.onError("no camera")
             return
