@@ -72,9 +72,9 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var lastLon: Double? = null
     // 布局节奏：左右边距统一 66px；底部三块整体上移并收紧纵向间距
     private val EDGE_PX = 66
-    private val STRIP_GAP = 48   // 取景框 → 程度条
-    private val INNER_GAP = 48   // 程度条 → 模式文字 / 模式文字 → 快门组
-    private val BOTTOM_GAP = 137 // 快门组 → 屏幕底
+    private val STRIP_GAP = 32   // 程度条上边距（可见刻度与取景框之间留 62px）
+    private val INNER_GAP = 48   // 面板上内边距（位置由模式块高度决定）
+    private val BOTTOM_GAP = 173 // 快门组 → 屏幕底
 
     private var hasFlashUnit = false
 
@@ -364,7 +364,7 @@ class MainActivity : AppCompatActivity() {
         // 模式文字块固定高度 109px：文字上下各留 INNER_GAP
         binding.modeScroll.setPadding(binding.modeScroll.paddingLeft, 0, binding.modeScroll.paddingRight, 0)
         (binding.modeScroll.layoutParams as LinearLayout.LayoutParams).also { lp ->
-            lp.height = 109
+            lp.height = 105
             binding.modeScroll.layoutParams = lp
         }
 
