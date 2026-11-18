@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.media.AudioManager
+import android.media.MediaActionSound
 import android.os.Build
 import android.provider.MediaStore
 import android.net.Uri
@@ -185,6 +186,12 @@ class MainActivity : AppCompatActivity() {
         
         setContentView(binding.root)
 
+        runCatching {
+            MediaActionSound().also {
+                it.load(SHUTTER_SOUND)
+                shutterSound = it
+            }
+        }
         setupGlView()
         intent?.let { i ->
             if (i.hasExtra("rot")) {
@@ -252,6 +259,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { shutterSound?.release() }
+        shutterSound = null
         runCatching { engine?.release() }
         engine = null
         runCatching { binding.glView.onPause() }
@@ -268,7 +277,7 @@ class MainActivity : AppCompatActivity() {
         // 新镜头第一帧到达就撤掉切换黑场，比等 onReady 更快
         renderer.onCameraFrameArrived = {
             // 新镜头首帧到达，切换已经完成，立刻解除闸门，避免连点无响应
-            runOnUiThread { flipping = false }
+            runOnUiThread { flipping = false; hideReturnCover() }
         }
         binding.glView.setRenderer(renderer)
         binding.glView.renderMode = android.opengl.GLSurfaceView.RENDERMODE_CONTINUOUSLY
@@ -342,11 +351,13 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
+        binding.btnEv.contentDescription = "添加图片"
         binding.btnEv.setOnClickListener {
-            val show = binding.evPanel.visibility != View.VISIBLE
-            binding.evPanel.visibility = if (show) View.VISIBLE else View.GONE
-            if (show) binding.alphaPanel.visibility = View.GONE
-            tintIcon(binding.btnEv, show)
+            binding.evPanel.visibility = View.GONE
+            tintIcon(binding.btnEv, false)
+            pickImageLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
         }
         binding.btnFlash.setOnClickListener { toggleTorch() }
         binding.btnPick.postDelayed({ refreshAlbumThumb() }, 260)
@@ -870,8 +881,14 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- 拍摄设置（P1）
 
+    private var shutterSound: MediaActionSound? = null
+
+    /** MediaActionSound.SOUND_TYPE_SHUTTER 的常量值（0），直接引用常量在某些 SDK 版本下解析失败 */
+    private val SHUTTER_SOUND = 0
+
     private fun playShutterFeedback() {
         refreshLocation()
+        runCatching { shutterSound?.play(SHUTTER_SOUND) }
         // 快门反馈：画面黑一下就回来，不用白闪
         val veil = binding.zoomVeilView
         veil.animate().cancel()
@@ -1114,6 +1131,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 相册小圆片在没有进行中的拍摄时，显示最近一张已保存的作品 */
+    /** 进外部相册前，把当前取景画面抓一份存着；回来时先盖住它，等首帧到了再淡出 */
+    private fun captureReturnCover() {
+        val v = binding.glView
+        if (v.width <= 0 || v.height <= 0) return
+        runCatching {
+            val bmp = Bitmap.createBitmap(
+                (v.width / 2).coerceAtLeast(1), (v.height / 2).coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888
+            )
+            android.view.PixelCopy.request(v, bmp, { result ->
+                if (result == android.view.PixelCopy.SUCCESS) {
+                    binding.returnCover.setImageBitmap(bmp)
+                    binding.returnCover.alpha = 1f
+                    binding.returnCover.visibility = View.VISIBLE
+                }
+            }, android.os.Handler(mainLooper))
+        }
+    }
+
+    private fun hideReturnCover() {
+        val v = binding.returnCover
+        if (v.visibility != View.VISIBLE) return
+        v.animate().cancel()
+        v.animate().alpha(0f).setDuration(120).withEndAction {
+            v.visibility = View.GONE
+            v.setImageDrawable(null)
+            v.alpha = 1f
+        }.start()
+    }
+
     /** 打开最新一张成片：查系统 MediaStore 里本 App 的目录，取最新一条 */
     private fun openLatestSavedPhoto() {
         val uri = latestSavedUri()
@@ -1125,6 +1172,7 @@ class MainActivity : AppCompatActivity() {
                 type = "image/*"
             }
         }
+        captureReturnCover()
         runCatching { startActivity(view) }
             .onFailure { openSystemGallery() }
     }
@@ -1134,6 +1182,7 @@ class MainActivity : AppCompatActivity() {
             type = "image/*"
             addCategory(Intent.CATEGORY_DEFAULT)
         }
+        captureReturnCover()
         runCatching { startActivity(gallery) }
     }
 
@@ -1202,10 +1251,13 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- 相册选图
 
     private fun onPickedImage(uri: Uri) {
+        lifeLog("pick uri=$uri stage=$stage")
         val bitmap = ImageLoader.loadFromUri(contentResolver, uri)
         if (bitmap == null) {
+            lifeLog("pick load null")
             return
         }
+        lifeLog("pick loaded ${bitmap.width}x${bitmap.height}")
         val cropped = ImageCropper.cropToRatio(bitmap, currentRatioValue(), 1f)
         showThumbnail(cropped)
         when (stage) {

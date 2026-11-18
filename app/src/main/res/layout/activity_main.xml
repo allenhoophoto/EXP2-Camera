@@ -55,9 +55,9 @@
             android:layout_height="42dp"
             android:layout_weight="1"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/label_ev"
+            android:contentDescription="添加图片"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_gear" />
+            android:src="@drawable/ic_image" />
     </LinearLayout>
 
     <!-- 中间：取景框 -->
@@ -88,6 +88,18 @@
         android:background="#000000"
         android:clickable="false"
         android:focusable="false"
+        app:layout_constraintBottom_toBottomOf="@id/glView"
+        app:layout_constraintEnd_toEndOf="@id/glView"
+        app:layout_constraintStart_toStartOf="@id/glView"
+        app:layout_constraintTop_toTopOf="@id/glView" />
+
+    <!-- 从相册返回时先盖上一张旧画面，等相机首帧到了再淡出，避免黑屏/卡顿感 -->
+    <ImageView
+        android:id="@+id/returnCover"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:scaleType="centerCrop"
+        android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="@id/glView"
         app:layout_constraintEnd_toEndOf="@id/glView"
         app:layout_constraintStart_toStartOf="@id/glView"
@@ -326,7 +338,7 @@
         android:id="@+id/alphaPanel"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="17.5dp"
+        android:layout_marginTop="20dp"
         android:gravity="center"
         android:orientation="horizontal"
         android:paddingHorizontal="18dp"

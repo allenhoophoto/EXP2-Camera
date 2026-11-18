@@ -104,8 +104,17 @@ class ModeSwipeScrollView @JvmOverloads constructor(
         val i = nearestIndex()
         if (i >= 0 && i != lastNearest) {
             lastNearest = i
+            tick()
             onNearestIndex?.invoke(i)
         }
+    }
+
+    /** 每过一个档位给一次轻振动，像拨盘卡到位 */
+    private fun tick() {
+        performHapticFeedback(
+            android.view.HapticFeedbackConstants.CLOCK_TICK,
+            android.view.HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
     }
 
     /** 把第 index 个档位滚到正中；animate=false 时直接归位 */
@@ -155,8 +164,12 @@ class ModeSwipeScrollView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 if (dragging) {
                     val i = nearestIndex()
+                    val changed = i != lastNearest
                     lastNearest = i
-                    if (i >= 0) onNearestIndex?.invoke(i)
+                    if (i >= 0) {
+                        if (changed) tick()
+                        onNearestIndex?.invoke(i)
+                    }
                     scrollToIndex(i, true)
                 } else {
                     val now = SystemClock.uptimeMillis()
@@ -168,6 +181,7 @@ class ModeSwipeScrollView @JvmOverloads constructor(
                         lastTapX = ev.x
                         val i = indexAtContentX(ev.x + scrollX)
                         if (i >= 0) {
+                            tick()
                             onTapIndex?.invoke(i)
                             scrollToIndex(i, true)
                         }
