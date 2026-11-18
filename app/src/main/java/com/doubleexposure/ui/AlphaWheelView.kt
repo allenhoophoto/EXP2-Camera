@@ -28,10 +28,13 @@ class AlphaWheelView @JvmOverloads constructor(
     private val tickW = 2f * density
     private val spacing = 13f * density           // 齿间距
     private val travel = 260f * density          // 走满整个量程所需的拖动距离
-    private val sidePad = 14f * density
+    private val sidePad = 6f * density
+    private val fadeWidth = 108f * density   // 两端渐隐宽度：让齿纹带看起来像圆弧拨轮
+
+    private val baseAlpha = 0x66                  // 未选中齿纹：40%
 
     private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF.toInt()                // 未选中齿纹：40%
+        color = 0x66FFFFFF.toInt()
     }
 
     private var dragging = false
@@ -101,9 +104,17 @@ class AlphaWheelView @JvmOverloads constructor(
 
         var x = startX
         while (x <= usableRight) {
-            canvas.drawRect(x - tickW / 2f, top, x + tickW / 2f, bottom, tickPaint)
+            // 两端按到边缘的距离做渐隐，齿纹越靠边越淡，模拟拨轮侧面的消失弧度
+            val edgeDist = minOf(x - 2f, width - 2f - x).coerceAtLeast(0f)
+            val a = (edgeDist / fadeWidth).coerceIn(0f, 1f)
+            val eased = a * a * (3f - 2f * a) * a   // 更强的边缘衰减，形成弧形消失
+            tickPaint.alpha = (baseAlpha * eased).roundToInt()
+            if (tickPaint.alpha > 2) {
+                canvas.drawRect(x - tickW / 2f, top, x + tickW / 2f, bottom, tickPaint)
+            }
             x += spacing
         }
+        tickPaint.alpha = baseAlpha
 
     }
 }
