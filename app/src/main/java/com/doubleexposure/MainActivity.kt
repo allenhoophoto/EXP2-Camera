@@ -350,13 +350,13 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
-        // 底部：程度条累计上移 35px；模式行与快门·相册·翻转同样累计 35px
-        binding.alphaPanel.translationY = -35f
-        binding.modeScroll.translationY = -35f
-        binding.shutterRow.translationY = -35f
-        // 平移会超出底层面板边界，关闭裁剪，避免模式行顶部被切
-        binding.bottomPanel.clipChildren = false
-        binding.bottomPanel.clipToPadding = false
+        // 底部上移用真实布局实现（不用 translation，避免触摸命中错位）
+        // 程度条：上边距减少 35px（累计上移 35px）
+        (binding.alphaPanel.layoutParams as ConstraintLayout.LayoutParams).also { lp ->
+            lp.topMargin = lp.topMargin - 35
+            binding.alphaPanel.layoutParams = lp
+        }
+        // 模式行与快门·相册·翻转的上移 55px 在 setupInsets() 里通过增大底部内边距实现
 
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
         tintIcon(binding.btnGrid, gridOn)
@@ -411,11 +411,12 @@ class MainActivity : AppCompatActivity() {
                 binding.topBar.paddingRight,
                 binding.topBar.paddingBottom
             )
+            // +55px：模式行与快门组整体上移 55px（真实布局偏移，触摸不受影响）
             binding.bottomPanel.setPadding(
                 binding.bottomPanel.paddingLeft,
                 binding.bottomPanel.paddingTop,
                 binding.bottomPanel.paddingRight,
-                bars.bottom + dp(38)
+                bars.bottom + dp(38) + 55
             )
             insets
         }
