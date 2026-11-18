@@ -84,26 +84,6 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
     private var cameraProgram = 0
     private var photoProgram = 0
     private var cameraTexId = 0
-    private var cameraTexId2 = 0
-    private var cameraSurfaceTexture2: SurfaceTexture? = null
-    private var cameraSurface2: Surface? = null
-    private var newFrameAvailable2 = false
-    private val texMatrix2 = FloatArray(16)
-    /** true 时渲染潜望（第二路）的画面，切换当帧生效，没有黑场 */
-    @Volatile var useSecondCamera = false
-    val surface2: Surface? get() = cameraSurface2
-    /** 换路时的短叠化：把上一路画面按递减透明度覆盖在新画面上 */
-    private var fadeStartNs = 0L
-    private var fadeDurMs = 140f
-    fun startCrossFade(durationMs: Float = 140f) {
-        fadeDurMs = durationMs
-        fadeStartNs = System.nanoTime()
-    }
-    private fun otherCameraTex(): Int = if (useSecondCamera) cameraTexId else cameraTexId2
-    private fun otherTexMatrix(): FloatArray = if (useSecondCamera) texMatrix else texMatrix2
-
-    private fun activeCameraTex(): Int = if (useSecondCamera && cameraTexId2 != 0) cameraTexId2 else cameraTexId
-    private fun activeTexMatrix(): FloatArray = if (useSecondCamera && cameraTexId2 != 0) texMatrix2 else texMatrix
     private var overlayTexId = 0
 
     // 相机着色器
@@ -200,8 +180,8 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         if (viewWidth <= 0 || viewHeight <= 0) return null
         val u = (nx - 0.5f) / lastScaleX + 0.5f
         val v = 0.5f - (ny - 0.5f) / lastScaleY
-        var x = activeTexMatrix()[0] * u + activeTexMatrix()[4] * v + activeTexMatrix()[12]
-        var y = activeTexMatrix()[1] * u + activeTexMatrix()[5] * v + activeTexMatrix()[13]
+        var x = texMatrix[0] * u + texMatrix[4] * v + texMatrix[12]
+        var y = texMatrix[1] * u + texMatrix[5] * v + texMatrix[13]
         if (mirror) x = 1f - x
         return floatArrayOf(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
     }
@@ -276,30 +256,12 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         pOffset = GLES20.glGetUniformLocation(photoProgram, "uOffset")
         pHasOverlay = GLES20.glGetUniformLocation(photoProgram, "uHasOverlay")
 
-        val textures = IntArray(3)
-        GLES20.glGenTextures(3, textures, 0)
+        val textures = IntArray(2)
+        GLES20.glGenTextures(2, textures, 0)
         cameraTexId = textures[0]
         overlayTexId = textures[1]
-        cameraTexId2 = textures[2]
 
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, activeCameraTex())
-        GLES20.glTexParameteri(
-            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR
-        )
-        GLES20.glTexParameteri(
-            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR
-        )
-        GLES20.glTexParameteri(
-            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE
-        )
-        GLES20.glTexParameteri(
-            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE
-        )
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId2)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
         GLES20.glTexParameteri(
             GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
             GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR
@@ -384,26 +346,6 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         }
     }
 
-    /** 建第二路（潜望）相机的 Surface，常驻出流，切换只换纹理 */
-    fun recreateCamera2Surface(w: Int, h: Int, onReady: (Surface) -> Unit) {
-        view?.queueEvent {
-            runCatching { cameraSurface2?.release() }
-            runCatching { cameraSurfaceTexture2?.release() }
-            cameraSurface2 = null
-            cameraSurfaceTexture2 = null
-            val texture = SurfaceTexture(cameraTexId2)
-            texture.setDefaultBufferSize(w, h)
-            texture.setOnFrameAvailableListener({
-                newFrameAvailable2 = true
-                onCameraFrameArrived?.invoke()
-            }, mainHandler)
-            cameraSurfaceTexture2 = texture
-            val surf = Surface(texture)
-            cameraSurface2 = surf
-            mainHandler.post { onReady(surf) }
-        }
-    }
-
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         viewWidth = width.coerceAtLeast(1)
         viewHeight = height.coerceAtLeast(1)
@@ -425,16 +367,6 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
                 }
                 newFrameAvailable = false
             }
-        }
-        val st2 = cameraSurfaceTexture2
-        if (st2 != null && newFrameAvailable2) {
-            try {
-                st2.updateTexImage()
-                st2.getTransformMatrix(texMatrix2)
-            } catch (e: Exception) {
-                android.util.Log.d("DE-GL", "updateTexImage2 fail: " + e.message)
-            }
-            newFrameAvailable2 = false
         }
         // 换镜头后新纹理还没出帧：直接黑屏，避免看到上一颗镜头的残留画面
         if (blankUntilFrame) return
@@ -497,7 +429,7 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
-        val matrixRotates = kotlin.math.abs(activeTexMatrix()[1]) > 0.5f
+        val matrixRotates = kotlin.math.abs(texMatrix[1]) > 0.5f
         val ownDegrees = rotationOverrideDegrees ?: cameraRotationDegrees
         val rotationRadians = if (matrixRotates) 0f else Math.toRadians(ownDegrees.toDouble()).toFloat()
         val rotated = matrixRotates || (kotlin.math.abs((ownDegrees % 180f).toDouble()) > 45.0)
@@ -520,12 +452,12 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES20.glViewport(0, 0, outW, outH)
         GLES20.glUseProgram(cameraProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, activeCameraTex())
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
         GLES20.glUniform1i(cTexCamera, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
         GLES20.glUniform1i(cTexOverlay, 1)
-        GLES20.glUniformMatrix4fv(cTexMatrix, 1, false, activeTexMatrix(), 0)
+        GLES20.glUniformMatrix4fv(cTexMatrix, 1, false, texMatrix, 0)
         GLES20.glUniform1f(cRotation, rotationRadians)
         GLES20.glUniform1f(cMirror, if (mirror) 1f else 0f)
         GLES20.glUniform1f(cFlipV, if (flipVertical) 1f else 0f)
@@ -578,7 +510,7 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
     // -------------------------------------------------- 预览：相机 + 底图
 
     private fun drawCameraWithOverlay() {
-        val matrixRotates = kotlin.math.abs(activeTexMatrix()[1]) > 0.5f
+        val matrixRotates = kotlin.math.abs(texMatrix[1]) > 0.5f
         val ownDegrees = rotationOverrideDegrees ?: cameraRotationDegrees
         val rotationRadians = if (matrixRotates) 0f else Math.toRadians(ownDegrees.toDouble()).toFloat()
         val rotated = matrixRotates || (kotlin.math.abs((ownDegrees % 180f).toDouble()) > 45.0)
@@ -607,14 +539,14 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES20.glUseProgram(cameraProgram)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, activeCameraTex())
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
         GLES20.glUniform1i(cTexCamera, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
         GLES20.glUniform1i(cTexOverlay, 1)
 
-        GLES20.glUniformMatrix4fv(cTexMatrix, 1, false, activeTexMatrix(), 0)
+        GLES20.glUniformMatrix4fv(cTexMatrix, 1, false, texMatrix, 0)
         GLES20.glUniform1f(cRotation, rotationRadians)
         GLES20.glUniform1f(cMirror, if (mirror) 1f else 0f)
         GLES20.glUniform1f(cFlipV, if (flipVertical) 1f else 0f)
@@ -640,35 +572,6 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES20.glVertexAttribPointer(cTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-        // 换路叠化：上一路画面盖在上面，透明度线性降到 0
-        if (fadeStartNs > 0L) {
-            val elapsed = (System.nanoTime() - fadeStartNs) / 1_000_000f
-            val a = 1f - elapsed / fadeDurMs
-            if (a <= 0f) {
-                fadeStartNs = 0L
-            } else if (otherCameraTex() != 0) {
-                GLES20.glEnable(GLES20.GL_BLEND)
-                GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE_MINUS_CONSTANT_ALPHA)
-                GLES20.glBlendColor(0f, 0f, 0f, a)
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, otherCameraTex())
-                GLES20.glUniform1i(cTexCamera, 0)
-                GLES20.glUniformMatrix4fv(cTexMatrix, 1, false, otherTexMatrix(), 0)
-                GLES20.glUniform1f(cHasOverlay, 0f)
-                GLES20.glUniform1f(cAlpha, 0f)
-                GLES20.glEnableVertexAttribArray(cPosition)
-                quad.position(0)
-                GLES20.glVertexAttribPointer(cPosition, 2, GLES20.GL_FLOAT, false, 16, quad)
-                GLES20.glEnableVertexAttribArray(cTexCoord)
-                quad.position(2)
-                GLES20.glVertexAttribPointer(cTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad)
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-                GLES20.glDisableVertexAttribArray(cPosition)
-                GLES20.glDisableVertexAttribArray(cTexCoord)
-                GLES20.glDisable(GLES20.GL_BLEND)
-            }
-        }
 
         GLES20.glDisableVertexAttribArray(cPosition)
         GLES20.glDisableVertexAttribArray(cTexCoord)

@@ -169,6 +169,7 @@ class Camera2Engine(context: Context, private val forcedCameraId: String? = null
                 val zrS = if (zr != null) "${zr.lower}..${zr.upper}" else "-"
                 val zoomMax = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) }.getOrNull()
                 val logical = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.LOGICAL_MULTI_CAMERA_SENSOR_SYNC_TYPE) }.getOrNull()
+                sb.append("$tag focal=$focal size=$size diag=${String.format(java.util.Locale.US, "%.2f", diag)} eq35=$eq zoomRatio=$zrS maxDigital=$zoomMax sync=$logical\n")
             }
             sb.append("logicalId=$id\n")
             desc("LOGICAL", c)
