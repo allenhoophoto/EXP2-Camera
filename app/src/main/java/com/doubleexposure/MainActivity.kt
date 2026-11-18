@@ -350,10 +350,13 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
-        // 底部整组（程度条 / 模式行 / 快门·相册·翻转）整体上移 15px
+        // 底部：程度条上移 15px；模式行与快门·相册·翻转在此基础上再上移 20px（共 35px）
         binding.alphaPanel.translationY = -15f
-        binding.modeScroll.translationY = -15f
-        binding.shutterRow.translationY = -15f
+        binding.modeScroll.translationY = -35f
+        binding.shutterRow.translationY = -35f
+        // 平移会超出底层面板边界，关闭裁剪，避免模式行顶部被切
+        binding.bottomPanel.clipChildren = false
+        binding.bottomPanel.clipToPadding = false
 
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
         tintIcon(binding.btnGrid, gridOn)
