@@ -617,15 +617,61 @@ class MainActivity : AppCompatActivity() {
     /** 变焦：构图先用 GPU 裁切一步到位，相机变焦延迟 ~110ms 再下发，避免拖动时把请求打爆 */
     private fun applyZoom(ratio: Float) {
         val target = ratio.coerceIn(zoomMin, zoomMax)
+        val cam = if (appliedZoom > 0f) appliedZoom else target
+        val continuous = (android.os.SystemClock.uptimeMillis() - lastZoomCallAt) < 200L
+        lastZoomCallAt = android.os.SystemClock.uptimeMillis()
         currentZoom = target
         refreshZoomChips()
-        val cam = if (appliedZoom > 0f) appliedZoom else target
-        // 相机还没到目标焦段时，用 GPU 裁切把构图补到位，画面不跳、也不等相机
-        renderer.previewZoom = (target / cam).coerceAtLeast(1f)
-        pendingCamZoom = target
-        stateLogCount = 0
+        zoomAnim?.cancel()
         binding.root.removeCallbacks(camZoomCommit)
-        binding.root.postDelayed(camZoomCommit, 110)
+        binding.root.removeCallbacks(camZoomRamp)
+        pendingCamZoom = target
+
+        if (target >= cam) {
+            // 放大：裁切从当前构图平滑放大到目标构图，动画走完再换镜头（换镜前后构图一致，不跳）
+            val to = (target / cam).coerceAtLeast(1f)
+            if (continuous) {
+                renderer.previewZoom = to
+                binding.root.postDelayed(camZoomCommit, 110)
+            } else {
+                val from = renderer.previewZoom.coerceAtLeast(1f)
+                zoomAnim = android.animation.ValueAnimator.ofFloat(from, to).apply {
+                    duration = 240
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { renderer.previewZoom = it.animatedValue as Float }
+                    addListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: android.animation.Animator) {
+                            binding.root.postDelayed(camZoomCommit, 30)
+                        }
+                    })
+                    start()
+                }
+            }
+        } else {
+            // 缩小：GPU 裁不出比全画幅更宽的画面，就在当前镜头上分步收拢，收完再落档换镜头
+            val from = cam
+            renderer.previewZoom = 1f
+            val steps = 6
+            camZoomRamp = Runnable {
+                val span = from - target
+                var i = 0
+                val step = object : Runnable {
+                    override fun run() {
+                        i++
+                        val r = (from - span * i / steps).coerceAtLeast(target)
+                        appliedZoom = r
+                        engine?.setZoom(r)
+                        if (i < steps) binding.root.postDelayed(this, 26)
+                        else {
+                            bridgeTarget = target
+                            bridgeActive = true
+                        }
+                    }
+                }
+                binding.root.postDelayed(step, 0)
+            }
+            binding.root.postDelayed(camZoomRamp, if (continuous) 0 else 20)
+        }
     }
 
     private val camZoomCommit = Runnable {
@@ -647,7 +693,19 @@ class MainActivity : AppCompatActivity() {
         }
         if ((phys == null || phys == expectPhys) && appliedZ >= bridgeTarget * 0.97f) {
             bridgeActive = false
-            renderer.previewZoom = 1f
+            val cur = renderer.previewZoom
+            if (cur > 1.02f) {
+                // 换镜落定后有一点点视场差，用 130ms 滑过去，避免硬跳
+                zoomAnim?.cancel()
+                zoomAnim = android.animation.ValueAnimator.ofFloat(cur, 1f).apply {
+                    duration = 130
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { renderer.previewZoom = it.animatedValue as Float }
+                    start()
+                }
+            } else {
+                renderer.previewZoom = 1f
+            }
         }
     }
 
@@ -908,7 +966,9 @@ class MainActivity : AppCompatActivity() {
     private var bridgeActive = false
     private var bridgeTarget = 1f
     private var pendingCamZoom: Float? = null
-    private var stateLogCount = 0
+    private var zoomAnim: android.animation.ValueAnimator? = null
+    private var camZoomRamp: Runnable = Runnable { }
+    private var lastZoomCallAt = 0L
 
     /** MediaActionSound.SOUND_TYPE_SHUTTER 的常量值（0），直接引用常量在某些 SDK 版本下解析失败 */
     private val SHUTTER_SOUND = 0
@@ -930,6 +990,7 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun onShutter() {
+        zoomAnim?.cancel(); binding.root.removeCallbacks(camZoomRamp)
         pendingCamZoom?.let { r ->
             pendingCamZoom = null
             binding.root.removeCallbacks(camZoomCommit)
