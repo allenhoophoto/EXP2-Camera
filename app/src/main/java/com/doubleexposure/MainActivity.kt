@@ -622,6 +622,9 @@ class MainActivity : AppCompatActivity() {
     private fun applyZoom(ratio: Float) {
         val target = ratio.coerceIn(zoomMin, zoomMax)
         val cam = if (appliedZoom > 0f) appliedZoom else target
+        // 连续手势（捏合/拖动）里每帧都会进来，这时才需要把请求往后压一压
+        val continuous = (android.os.SystemClock.uptimeMillis() - lastZoomCallAt) < 200L
+        lastZoomCallAt = android.os.SystemClock.uptimeMillis()
         currentZoom = target
         refreshZoomChips()
         // 点按即切：不跑放大/缩小动画，构图立刻到目标
@@ -633,7 +636,9 @@ class MainActivity : AppCompatActivity() {
         binding.root.removeCallbacks(camZoomRamp)
         renderer.previewZoom = (target / cam).coerceAtLeast(1f)
         pendingCamZoom = target
-        binding.root.postDelayed(camZoomCommit, 50)
+        // 点按立刻下发变焦请求，不再等 50ms：平台越早收到目标比例，换到潜望就越快
+        if (!continuous) binding.root.postDelayed(camZoomCommit, 0)
+        else binding.root.postDelayed(camZoomCommit, 110)
     }
 
     private val camZoomCommit = Runnable {
