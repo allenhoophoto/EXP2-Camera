@@ -644,8 +644,14 @@ class MainActivity : AppCompatActivity() {
             renderer.previewZoom = (target / cam).coerceAtLeast(1f)
             binding.root.postDelayed(camZoomCommit, 110)
         } else {
-            animateVisibleZoom(visNow, target, target, 220)
+            animateVisibleZoom(visNow, target, target, transitionMs(visNow, target))
         }
+    }
+
+    /** 过渡时长：倍率跨得越大推得越久，但都控制在 220–460ms，保证顺滑又不拖沓 */
+    private fun transitionMs(from: Float, to: Float): Long {
+        val oct = kotlin.math.abs(kotlin.math.log((to / from).toDouble(), 2.0))
+        return (210 + oct * 200).toLong().coerceIn(210L, 460L)
     }
 
     private fun camOr(fallback: Float): Float = if (appliedZoom > 0f) appliedZoom else fallback
@@ -685,8 +691,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 6x 用物理潜望（独立相机 id "5"）；0.6~3x 回到逻辑多摄 */
+    /**
+     * 6x 不再自己 release + 重开潜望会话：那会造成 0.45s 无帧的冻帧。
+     * 改为把 6.0 直接下发给逻辑相机，让 HAL 在内部提前把潜望热起来，
+     * 我们这边同时用 GPU 做推进动画，落点时镜头已经在位。
+     * FORCE_PERISCOPE=true 可切回“强制独立潜望（有冻帧）”的行为。
+     */
     private fun ensureLensForZoom(target: Float) {
+        if (!FORCE_PERISCOPE) return
         if (isFrontCamera || switchingLens || !cameraReady) return
         val want = if (target >= 5.5f) PERISCOPE_ID else "0"
         if (want == engineCameraId) return
@@ -747,6 +759,10 @@ class MainActivity : AppCompatActivity() {
         val appliedZ = rawZ * engineBaseZoom
         // 缩放动画期间（或刚结束后相机还没跟上时）按可见倍率实时折算补偿，
         // 保证可见倍率只由动画曲线决定，镜头/倍率跳变不会造成画面跳一下
+        if (phys != lastPhys) {
+            lastPhys = phys
+            lifeLog("phys=" + phys + " z=" + String.format(Locale.US, "%.2f", appliedZ))
+        }
         if (zoomAnim?.isRunning == true) return
         if (currentZoom > 0f && kotlin.math.abs(appliedZ - currentZoom) > 0.02f) {
             renderer.previewZoom = (currentZoom / appliedZ).coerceAtLeast(1f)
@@ -917,6 +933,9 @@ class MainActivity : AppCompatActivity() {
     private var engineCameraId = "0"
     /** 物理潜望独立成像时相对主摄的等效倍率 */
     private var engineBaseZoom = 1f
+    private var lastPhys: String? = "?"
+    /** true：6x 强制打开独立潜望（有 0.45s 冻帧）；false：交给 HAL 内部热身 + 推进动画 */
+    private val FORCE_PERISCOPE = false
     private var switchingLens = false
 
     private fun startEngine(surface: android.view.Surface, camId: String = engineCameraId) {
