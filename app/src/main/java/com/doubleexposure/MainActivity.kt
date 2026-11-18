@@ -251,6 +251,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shutdownCamera() {
+        zoomAnim?.cancel()
+        rampToken++
+        binding.root.removeCallbacks(camZoomCommit)
+        binding.root.removeCallbacks(camZoomRamp)
         cameraReady = false
         flipping = false
         cameraSurfaceReady = false
@@ -622,7 +626,11 @@ class MainActivity : AppCompatActivity() {
         lastZoomCallAt = android.os.SystemClock.uptimeMillis()
         currentZoom = target
         refreshZoomChips()
-        zoomAnim?.cancel()
+        // 先摘掉引用再 cancel，否则旧动画的 onAnimationEnd 会被当成"这条动画跑完"而提前提交变焦
+        val oldAnim = zoomAnim
+        zoomAnim = null
+        oldAnim?.cancel()
+        rampToken++
         binding.root.removeCallbacks(camZoomCommit)
         binding.root.removeCallbacks(camZoomRamp)
         pendingCamZoom = target
@@ -641,6 +649,8 @@ class MainActivity : AppCompatActivity() {
                     addUpdateListener { renderer.previewZoom = it.animatedValue as Float }
                     addListener(object : android.animation.AnimatorListenerAdapter() {
                         override fun onAnimationEnd(animation: android.animation.Animator) {
+                            // 只有"当前这一条"动画正常跑完才提交相机变焦；被新操作 cancel 的旧动画不能抢跑
+                            if (animation !== zoomAnim) return
                             binding.root.postDelayed(camZoomCommit, 30)
                         }
                     })
@@ -652,11 +662,13 @@ class MainActivity : AppCompatActivity() {
             val from = cam
             renderer.previewZoom = 1f
             val steps = 6
+            val token = ++rampToken
             camZoomRamp = Runnable {
                 val span = from - target
                 var i = 0
                 val step = object : Runnable {
                     override fun run() {
+                        if (token != rampToken) return          // 已被新的变焦操作取代，立刻停手
                         i++
                         val r = (from - span * i / steps).coerceAtLeast(target)
                         appliedZoom = r
@@ -664,6 +676,7 @@ class MainActivity : AppCompatActivity() {
                         if (i < steps) binding.root.postDelayed(this, 26)
                         else {
                             bridgeTarget = target
+                            bridgeArmedAt = android.os.SystemClock.uptimeMillis()
                             bridgeActive = true
                         }
                     }
@@ -679,6 +692,7 @@ class MainActivity : AppCompatActivity() {
         pendingCamZoom = null
         applyZoomRaw(r, force = true)
         bridgeTarget = r
+        bridgeArmedAt = android.os.SystemClock.uptimeMillis()
         bridgeActive = true
     }
 
@@ -691,12 +705,17 @@ class MainActivity : AppCompatActivity() {
             bridgeTarget < 5.2f -> "4"
             else -> "5"
         }
-        if ((phys == null || phys == expectPhys) && appliedZ >= bridgeTarget * 0.97f) {
+        val physOk = phys == null || phys == expectPhys
+        // 有的机型不上报物理镜头 id / 阈值区间和 HAL 不一致，600ms 后只要比例到位就收尾，避免补偿一直挂着
+        val timedOut = android.os.SystemClock.uptimeMillis() - bridgeArmedAt > 600L
+        if ((physOk || timedOut) && appliedZ >= bridgeTarget * 0.97f) {
             bridgeActive = false
             val cur = renderer.previewZoom
             if (cur > 1.02f) {
                 // 换镜落定后有一点点视场差，用 130ms 滑过去，避免硬跳
-                zoomAnim?.cancel()
+                val oldAnim = zoomAnim
+                zoomAnim = null
+                oldAnim?.cancel()
                 zoomAnim = android.animation.ValueAnimator.ofFloat(cur, 1f).apply {
                     duration = 130
                     interpolator = android.view.animation.DecelerateInterpolator()
@@ -969,6 +988,8 @@ class MainActivity : AppCompatActivity() {
     private var zoomAnim: android.animation.ValueAnimator? = null
     private var camZoomRamp: Runnable = Runnable { }
     private var lastZoomCallAt = 0L
+    private var rampToken = 0
+    private var bridgeArmedAt = 0L
 
     /** MediaActionSound.SOUND_TYPE_SHUTTER 的常量值（0），直接引用常量在某些 SDK 版本下解析失败 */
     private val SHUTTER_SOUND = 0
@@ -990,11 +1011,14 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun onShutter() {
-        zoomAnim?.cancel(); binding.root.removeCallbacks(camZoomRamp)
+        zoomAnim?.cancel(); rampToken++
+        binding.root.removeCallbacks(camZoomRamp)
+        binding.root.removeCallbacks(camZoomCommit)
         pendingCamZoom?.let { r ->
             pendingCamZoom = null
-            binding.root.removeCallbacks(camZoomCommit)
             applyZoomRaw(r, force = true)
+            // 相机已经按目标比例出片，取景器也要同步到同一构图，避免预览/成片对不上
+            renderer.previewZoom = 1f
         }
         if (!cameraReady) {
             lifeLog("shutter ignored cameraReady=false")
