@@ -357,6 +357,13 @@ class MainActivity : AppCompatActivity() {
             binding.alphaPanel.layoutParams = lp
         }
         // 模式行与快门·相册·翻转的上移 55px 在 setupInsets() 里通过增大底部内边距实现
+        // 模式行在「程度条」与「快门组」之间的空隙里垂直居中：文本整体下移 4px（上内边距+4、下内边距-4，行高不变）
+        binding.modeScroll.setPadding(
+            binding.modeScroll.paddingLeft,
+            binding.modeScroll.paddingTop + 4,
+            binding.modeScroll.paddingRight,
+            binding.modeScroll.paddingBottom - 4
+        )
 
         // 顶部功能图标：无圆圈底，已选择黄色、未选择白色
         tintIcon(binding.btnGrid, gridOn)
