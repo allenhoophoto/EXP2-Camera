@@ -626,20 +626,63 @@ class MainActivity : AppCompatActivity() {
         // 连续手势（捏合/拖动）里每帧都会进来，这时才需要把请求往后压一压
         val continuous = (android.os.SystemClock.uptimeMillis() - lastZoomCallAt) < 200L
         lastZoomCallAt = android.os.SystemClock.uptimeMillis()
+        // 当前"看得见"的倍率：相机实际倍率 × GPU 补偿
+        val visNow = (cam * renderer.previewZoom).coerceAtLeast(0.1f)
         currentZoom = target
         refreshZoomChips()
-        // 点按即切：不跑放大/缩小动画，构图立刻到目标
         val oldAnim = zoomAnim
         zoomAnim = null
         oldAnim?.cancel()
         rampToken++
         binding.root.removeCallbacks(camZoomCommit)
         binding.root.removeCallbacks(camZoomRamp)
-        renderer.previewZoom = (target / cam).coerceAtLeast(1f)
         pendingCamZoom = target
-        // 点按立刻下发变焦请求，不再等 50ms：平台越早收到目标比例，换到潜望就越快
-        if (!continuous) binding.root.postDelayed(camZoomCommit, 0)
-        else binding.root.postDelayed(camZoomCommit, 110)
+        // 连续缩放的思路：相机倍率立刻下发（越快越好），GPU 负责把"看得见"的倍率
+        // 从当前值按对数缓动推到目标值。相机跳变的那一帧会被补偿同时抵消，所以画面是连续放大/缩小。
+        if (continuous) {
+            // 手势拖动时跟手优先，不做动画
+            renderer.previewZoom = (target / cam).coerceAtLeast(1f)
+            binding.root.postDelayed(camZoomCommit, 110)
+        } else {
+            animateVisibleZoom(visNow, target, target, 220)
+        }
+    }
+
+    private fun camOr(fallback: Float): Float = if (appliedZoom > 0f) appliedZoom else fallback
+
+    /** 把可见倍率从 from 按对数缓动推到 to，每帧用相机实际倍率重新折算 GPU 补偿 */
+    private fun animateVisibleZoom(from: Float, to: Float, camTarget: Float, durationMs: Long) {
+        // 倍率基本没变（例如启动时恢复上次档位）就不做动画，直接下发
+        if (kotlin.math.abs(to - from) / to < 0.02f) {
+            renderer.previewZoom = 1f
+            binding.root.postDelayed(camZoomCommit, 0)
+            return
+        }
+        val token = rampToken
+        val ratio = to / from
+        renderer.previewZoom = (from / camOr(from)).coerceAtLeast(1f)
+        lifeLog("ramp " + String.format(Locale.US, "%.2f", from) + " -> " + String.format(Locale.US, "%.2f", to) + " " + durationMs + "ms")
+        binding.root.postDelayed(camZoomCommit, 0)
+        zoomAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                if (token != rampToken) return@addUpdateListener
+                val e = it.animatedValue as Float
+                val visible = from * Math.pow(ratio.toDouble(), e.toDouble()).toFloat()
+                val camNow = camOr(from)
+                renderer.previewZoom = (visible / camNow).coerceAtLeast(1f)
+            }
+            // 动画结束按目标倍率收口，防止相机还没跟上时残留补偿
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (token == rampToken) {
+                        renderer.previewZoom = (currentZoom / camOr(currentZoom)).coerceAtLeast(1f)
+                    }
+                }
+            })
+            start()
+        }
     }
 
     /** 6x 用物理潜望（独立相机 id "5"）；0.6~3x 回到逻辑多摄 */
@@ -701,8 +744,16 @@ class MainActivity : AppCompatActivity() {
 
     /** 相机真的切到目标比例/目标镜头后，撤掉 GPU 补偿：构图不变，画质回到原生 */
     private fun onCameraState(rawZ: Float, phys: String?) {
-        if (!bridgeActive) return
         val appliedZ = rawZ * engineBaseZoom
+        // 缩放动画期间（或刚结束后相机还没跟上时）按可见倍率实时折算补偿，
+        // 保证可见倍率只由动画曲线决定，镜头/倍率跳变不会造成画面跳一下
+        if (zoomAnim?.isRunning == true) return
+        if (currentZoom > 0f && kotlin.math.abs(appliedZ - currentZoom) > 0.02f) {
+            renderer.previewZoom = (currentZoom / appliedZ).coerceAtLeast(1f)
+        } else if (currentZoom > 0f) {
+            renderer.previewZoom = 1f
+        }
+        if (!bridgeActive) return
         val expectPhys = when {
             bridgeTarget < 0.95f -> "3"
             bridgeTarget < 2.4f -> "2"
