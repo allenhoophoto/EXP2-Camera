@@ -277,6 +277,7 @@ class MainActivity : AppCompatActivity() {
         // 新镜头第一帧到达就撤掉切换黑场，比等 onReady 更快
         renderer.onCameraFrameArrived = {
             // 新镜头首帧到达，切换已经完成，立刻解除闸门，避免连点无响应
+            lastFrameAt = android.os.SystemClock.elapsedRealtime()
             runOnUiThread { flipping = false; hideReturnCover() }
         }
         binding.glView.setRenderer(renderer)
@@ -606,12 +607,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val crossLens = (from < 2.5f) != (target < 2.5f) || (from < 1.05f) != (target < 1.05f)
-        val dur = if (crossLens) 480L else 320L
+        // 换镜头：平台要等「请求比例跨过切换阈值」才开始换传感器，换完还要半秒左右。
+        // 因此前半段用很快的加速冲过阈值（让切换尽早开始），后半段慢慢收到目标焦段——
+        // 视觉上是一次「快起慢收」的推镜，恰好把「等一秒才变原生」那段盖在还在动的画面里。
+        val dur = if (crossLens) 700L else 300L
         if (crossLens) playLensVeil(dur)
         zoomAnimator?.cancel()
         zoomAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
             duration = dur
-            interpolator = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
+            interpolator = if (crossLens)
+                android.view.animation.PathInterpolator(0.05f, 0.9f, 0.3f, 1f)
+            else android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
             addUpdateListener { anim ->
                 rawZoomWrite = true
                 applyZoomRaw(anim.animatedValue as Float)
@@ -620,15 +626,49 @@ class MainActivity : AppCompatActivity() {
         }.also { it.start() }
     }
 
-    /** 跨物理镜头时用一次轻微的压暗过渡掩盖传感器切换，避免画面闪跳 */
+    /** 跨物理镜头：逻辑相机要换传感器，中间会停帧；压暗一直保持到帧恢复，把冻结期藏掉 */
     private fun playLensVeil(durationMs: Long) {
         val veil = binding.zoomVeilView
         veil.animate().cancel()
         veil.alpha = 0f
         veil.animate().alpha(0.22f).setDuration(durationMs / 3).start()
-        binding.root.postDelayed({
-            veil.animate().alpha(0f).setDuration(durationMs / 3).start()
-        }, durationMs / 3)
+        lensVeilArmed = true
+        maxLensGap = 0L
+        veilArmedAt = android.os.SystemClock.elapsedRealtime()
+        binding.root.removeCallbacks(lensVeilCheck)
+        binding.root.postDelayed(lensVeilCheck, 100)
+    }
+
+    private val lensVeilCheck = object : Runnable {
+        override fun run() {
+            if (!lensVeilArmed) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            val gap = now - lastFrameAt
+            if (gap > 110L) {
+                // 帧停了：说明传感器正在切，保持压暗
+                freezingLens = true
+                if (gap > maxLensGap) maxLensGap = gap
+            } else if (freezingLens) {
+                // 帧恢复了：切完了，撤压暗
+                freezingLens = false
+                lensVeilArmed = false
+                lifeLog("lens resumed after=" + (now - veilArmedAt) + "ms gap=" + maxLensGap)
+                val veil = binding.zoomVeilView
+                veil.animate().cancel()
+                veil.animate().alpha(0f).setDuration(120).start()
+                return
+            }
+            if (now - veilArmedAt > 1600L) {
+                lifeLog("lens veil timeout gap=" + maxLensGap)
+                lensVeilArmed = false
+                freezingLens = false
+                val veil = binding.zoomVeilView
+                veil.animate().cancel()
+                veil.animate().alpha(0f).setDuration(120).start()
+                return
+            }
+            binding.root.postDelayed(this, 40)
+        }
     }
 
     /** 只把变焦比写进捕获请求（拖动时高频调用，不做 UI 刷新） */
@@ -882,6 +922,12 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- 拍摄设置（P1）
 
     private var shutterSound: MediaActionSound? = null
+
+    @Volatile private var lastFrameAt = 0L
+    private var lensVeilArmed = false
+    private var freezingLens = false
+    private var veilArmedAt = 0L
+    private var maxLensGap = 0L
 
     /** MediaActionSound.SOUND_TYPE_SHUTTER 的常量值（0），直接引用常量在某些 SDK 版本下解析失败 */
     private val SHUTTER_SOUND = 0
