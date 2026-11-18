@@ -149,7 +149,8 @@ class MainActivity : AppCompatActivity() {
     )
     private val modeViews = mutableListOf<TextView>()
 
-    private val zoomChips = listOf(0.5f, 1f, 2f, 3f, 6f)
+    // 只放四个原生锚点：超广 0.66x / 主摄 1x / 长焦 3.05x / 潜望 5.73x
+    private val zoomChips = listOf(0.6f, 1f, 3f, 6f)
     private val zoomViews = mutableListOf<TextView>()
 
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -458,7 +459,7 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
-        // 圆形倍数按钮：0.5 / 1 / 2 / 3 / 6，点按直接切档
+        // 圆形倍数按钮：0.6 / 1 / 3 / 6，点按直接切档（四档都落在原生传感器上）
         zoomChips.forEach { ratio ->
             val chip = TextView(this).apply {
                 text = if (ratio < 1f) String.format(Locale.US, "%.1fx", ratio)
@@ -606,7 +607,10 @@ class MainActivity : AppCompatActivity() {
             applyZoomRaw(target)
             return
         }
-        val crossLens = (from < 2.5f) != (target < 2.5f) || (from < 1.05f) != (target < 1.05f)
+        // 传感器分界：超广↔主摄 ~1.05、主摄↔长焦 ~2.5、长焦↔潜望 ~4.4
+        val crossLens = (from < 2.5f) != (target < 2.5f) ||
+            (from < 1.05f) != (target < 1.05f) ||
+            (from < 4.4f) != (target < 4.4f)
         // 换镜头：平台要等「请求比例跨过切换阈值」才开始换传感器，换完还要半秒左右。
         // 因此前半段用很快的加速冲过阈值（让切换尽早开始），后半段慢慢收到目标焦段——
         // 视觉上是一次「快起慢收」的推镜，恰好把「等一秒才变原生」那段盖在还在动的画面里。

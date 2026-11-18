@@ -131,6 +131,41 @@ class Camera2Engine(context: Context) {
         runCatching { oldReader?.close() }
     }
 
+    /** 把逻辑相机与它名下各物理镜头的焦距/传感器尺寸/变焦范围写进 lens.txt，用于核对焦段映射 */
+    private fun dumpLenses(mgr: android.hardware.camera2.CameraManager, id: String, c: android.hardware.camera2.CameraCharacteristics) {
+        runCatching {
+            val sb = StringBuilder()
+            fun diagOf(ch: android.hardware.camera2.CameraCharacteristics): Double {
+                val size = ch.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val d = if (size != null) kotlin.math.sqrt(size.width.toDouble() * size.width + size.height.toDouble() * size.height) else 0.0
+                return if (d > 0) 43.27 / d else 0.0
+            }
+            fun desc(tag: String, ch: android.hardware.camera2.CameraCharacteristics) {
+                val focal = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString(",") ?: "-"
+                val size = ch.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    ?.let { String.format(java.util.Locale.US, "%.2f×%.2fmm", it.width, it.height) } ?: "-"
+                val diag = diagOf(ch)
+                val eq = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.joinToString(",") { String.format(java.util.Locale.US, "%.1f", it * diag) } ?: "-"
+                val zr = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) }.getOrNull()
+                val zrS = if (zr != null) "${zr.lower}..${zr.upper}" else "-"
+                val zoomMax = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) }.getOrNull()
+                val logical = runCatching { ch.get(android.hardware.camera2.CameraCharacteristics.LOGICAL_MULTI_CAMERA_SENSOR_SYNC_TYPE) }.getOrNull()
+                sb.append("$tag focal=$focal size=$size diag=${String.format(java.util.Locale.US, "%.2f", diag)} eq35=$eq zoomRatio=$zrS maxDigital=$zoomMax sync=$logical\n")
+            }
+            sb.append("logicalId=$id\n")
+            desc("LOGICAL", c)
+            val phys = runCatching { c.physicalCameraIds }.getOrDefault(emptySet())
+            for (pid in phys) {
+                val pc = runCatching { mgr.getCameraCharacteristics(pid) }.getOrNull() ?: continue
+                desc("PHYS[$pid]", pc)
+            }
+            val f = java.io.File(appContext.filesDir, "lens.txt")
+            f.writeText(sb.toString())
+            log("lens dump ok")
+        }
+    }
+
     private fun openInternal(wantPreviewW: Int, wantPreviewH: Int, onStarted: () -> Unit) {
         openW = wantPreviewW
         openH = wantPreviewH
@@ -148,6 +183,7 @@ class Camera2Engine(context: Context) {
             return
         }
         chars = c
+        dumpLenses(mgr, id, c)
         val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
 
         val wantArea = wantPreviewW * wantPreviewH
