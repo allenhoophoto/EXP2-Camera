@@ -350,8 +350,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnFlip.setOnClickListener { flipCamera() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
         binding.btnRatio.setOnClickListener { cycleRatio() }
-        // 底部：程度条上移 15px；模式行与快门·相册·翻转在此基础上再上移 20px（共 35px）
-        binding.alphaPanel.translationY = -15f
+        // 底部：程度条累计上移 35px；模式行与快门·相册·翻转同样累计 35px
+        binding.alphaPanel.translationY = -35f
         binding.modeScroll.translationY = -35f
         binding.shutterRow.translationY = -35f
         // 平移会超出底层面板边界，关闭裁剪，避免模式行顶部被切
