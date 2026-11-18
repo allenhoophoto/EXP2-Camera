@@ -1351,8 +1351,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStageText() {
-        // 「第N张」拍摄提示整条移除，界面不再出现阶段文字
-        binding.tvStage.visibility = View.GONE
+        // 「第N张」拍摄提示不显示；保留占位(invisible)，取景框位置与基线完全一致
+        binding.tvStage.visibility = View.INVISIBLE
     }
 
     // ---------------------------------------------------------------- 手势
