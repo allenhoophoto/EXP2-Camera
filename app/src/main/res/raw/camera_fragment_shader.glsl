@@ -8,6 +8,7 @@ uniform float uAlpha;
 uniform float uBlendMode;
 uniform vec2 uTexel;
 uniform float uZoom;
+uniform float uPreviewZoom;
 uniform float uBlur;
 uniform vec2 uOffset;
 
@@ -69,7 +70,8 @@ vec3 blurSample(vec2 uv) {
 }
 
 void main() {
-    vec3 cam = blurSample(vCamUV);
+    vec2 cuv = (vCamUV - 0.5) / max(uPreviewZoom, 1.0) + 0.5;
+    vec3 cam = blurSample(cuv);
     vec3 color = cam;
 
     if (uHasOverlay > 0.5) {

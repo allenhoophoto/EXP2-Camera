@@ -8,6 +8,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.media.ImageReader
 import android.os.Handler
@@ -38,6 +39,23 @@ class Camera2Engine(context: Context) {
     private var bg: Handler? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
+
+    /** 相机实际生效的变焦比例 / 当前参与成像的物理镜头 id，用于前端把 GPU 补偿撤掉 */
+    var onAppliedState: ((Float, String?) -> Unit)? = null
+
+    private val stateCb = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: android.hardware.camera2.TotalCaptureResult
+        ) {
+            val z = runCatching { result.get(CaptureResult.CONTROL_ZOOM_RATIO) }.getOrNull() ?: return
+            val phys = runCatching {
+                result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+            }.getOrNull()
+            onAppliedState?.invoke(z, phys)
+        }
+    }
     private var jpegReader: ImageReader? = null
     private var chars: CameraCharacteristics? = null
     private var previewSurface: Surface? = null
@@ -242,7 +260,7 @@ class Camera2Engine(context: Context) {
                             b.set(CaptureRequest.FLASH_MODE,
                                 if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
                             request = b
-                            runCatching { s.setRepeatingRequest(b.build(), null, bg) }
+                            runCatching { s.setRepeatingRequest(b.build(), stateCb, bg) }
                             main.post {
                                 listener?.onReady(
                                     chosenPreview.width, chosenPreview.height, sensorOrientation, isFront,
@@ -293,7 +311,7 @@ class Camera2Engine(context: Context) {
         bg?.post {
             val b = request ?: return@post
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio)
-            runCatching { session?.setRepeatingRequest(b.build(), null, bg) }
+            runCatching { session?.setRepeatingRequest(b.build(), stateCb, bg) }
         }
     }
 
@@ -302,7 +320,7 @@ class Camera2Engine(context: Context) {
         bg?.post {
             val b = request ?: return@post
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, index)
-            runCatching { session?.setRepeatingRequest(b.build(), null, bg) }
+            runCatching { session?.setRepeatingRequest(b.build(), stateCb, bg) }
         }
     }
 
@@ -312,7 +330,7 @@ class Camera2Engine(context: Context) {
             val b = request ?: return@post
             b.set(CaptureRequest.FLASH_MODE,
                 if (on) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
-            runCatching { session?.setRepeatingRequest(b.build(), null, bg) }
+            runCatching { session?.setRepeatingRequest(b.build(), stateCb, bg) }
         }
     }
 
@@ -334,7 +352,7 @@ class Camera2Engine(context: Context) {
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
             runCatching { session?.capture(b.build(), null, bg) }
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-            runCatching { session?.setRepeatingRequest(b.build(), null, bg) }
+            runCatching { session?.setRepeatingRequest(b.build(), stateCb, bg) }
         }
     }
 
@@ -349,14 +367,14 @@ class Camera2Engine(context: Context) {
             val awbOk = chars?.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
             b.set(CaptureRequest.CONTROL_AE_LOCK, lock && aeOk)
             b.set(CaptureRequest.CONTROL_AWB_LOCK, lock && awbOk)
-            runCatching { session?.setRepeatingRequest(b.build(), null, bg) }
+            runCatching { session?.setRepeatingRequest(b.build(), stateCb, bg) }
         }
     }
 
     /** 抓拍结束后重新下发连拍请求：部分机型（含 ColorOS）拍完会让预览流停住 */
     private fun resumePreview() {
         val b = request ?: return
-        runCatching { session?.setRepeatingRequest(b.build(), null, bg) }
+        runCatching { session?.setRepeatingRequest(b.build(), stateCb, bg) }
     }
 
     /** 一次抓拍的结果：原始 JPEG 字节 + 拍摄参数（用于写入 EXIF） */

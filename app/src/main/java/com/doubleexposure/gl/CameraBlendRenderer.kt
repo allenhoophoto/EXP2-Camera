@@ -64,6 +64,10 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
     @Volatile
     var zoom = 1f
 
+    /** 预览用的 GPU 裁切倍数：补偿相机换镜头/裁切还没跟上时的那段构图差，保证画面不跳 */
+    @Volatile
+    var previewZoom = 1f
+
     @Volatile
     var offsetX = 0f
 
@@ -104,6 +108,7 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
     private var cBlendMode = -1
     private var cTexel = -1
     private var cZoom = -1
+    private var cPreviewZoom = -1
     private var cOffset = -1
 
     // 成片合成着色器
@@ -237,6 +242,7 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         cBlendMode = GLES20.glGetUniformLocation(cameraProgram, "uBlendMode")
         cTexel = GLES20.glGetUniformLocation(cameraProgram, "uTexel")
         cZoom = GLES20.glGetUniformLocation(cameraProgram, "uZoom")
+        cPreviewZoom = GLES20.glGetUniformLocation(cameraProgram, "uPreviewZoom")
         cOffset = GLES20.glGetUniformLocation(cameraProgram, "uOffset")
 
         pPosition = GLES20.glGetAttribLocation(photoProgram, "aPosition")
@@ -462,6 +468,7 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES20.glUniform1f(cBlendMode, 0f)
         GLES20.glUniform2f(cTexel, 1f / cameraWidth.coerceAtLeast(1), 1f / cameraHeight.coerceAtLeast(1))
         GLES20.glUniform1f(cZoom, if (zoom < 1f) 1f else zoom)
+        GLES20.glUniform1f(cPreviewZoom, if (previewZoom < 1f) 1f else previewZoom)
         GLES20.glUniform2f(cOffset, offsetX, offsetY)
 
         GLES20.glEnableVertexAttribArray(cPosition)

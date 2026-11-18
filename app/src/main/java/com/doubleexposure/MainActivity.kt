@@ -614,46 +614,46 @@ class MainActivity : AppCompatActivity() {
         binding.gridOverlay.showZoomLabel(String.format(Locale.US, "%.1fx", ratio))
     }
 
-    /** 切换焦段：一次性下发目标比例，让平台立刻开始换镜头；不再逐帧逼近，避免把换镜拖后 */
+    /** 变焦：构图先用 GPU 裁切一步到位，相机变焦延迟 ~110ms 再下发，避免拖动时把请求打爆 */
     private fun applyZoom(ratio: Float) {
         val target = ratio.coerceIn(zoomMin, zoomMax)
         currentZoom = target
         refreshZoomChips()
-        zoomAnimator?.cancel()
-        val from = if (appliedZoom > 0f) appliedZoom else target
-        applyZoomRaw(target, force = true)
-        if (kotlin.math.abs(target - from) < 0.02f) return
-        // 只做耗时观测（不压暗、不加遮罩）：记录平台换镜头/停帧的真实时长
-        lensWatchStart = android.os.SystemClock.elapsedRealtime()
-        lensWatchArmed = true
-        lensFreezeSeen = false
-        binding.root.removeCallbacks(lensVeilCheck)
-        binding.root.post(lensVeilCheck)
+        val cam = if (appliedZoom > 0f) appliedZoom else target
+        // 相机还没到目标焦段时，用 GPU 裁切把构图补到位，画面不跳、也不等相机
+        renderer.previewZoom = (target / cam).coerceAtLeast(1f)
+        pendingCamZoom = target
+        stateLogCount = 0
+        binding.root.removeCallbacks(camZoomCommit)
+        binding.root.postDelayed(camZoomCommit, 110)
     }
 
-    private val lensVeilCheck = object : Runnable {
-        override fun run() {
-            if (!lensWatchArmed) return
-            val now = android.os.SystemClock.elapsedRealtime()
-            val gap = now - lastFrameAt
-            if (gap > 110L) {
-                if (!lensFreezeSeen) {
-                    lensFreezeSeen = true
-                    lifeLog("lens switch start=" + (now - lensWatchStart) + "ms")
-                }
-            } else if (lensFreezeSeen) {
-                lensWatchArmed = false
-                lifeLog("lens ready=" + (now - lensWatchStart) + "ms")
-                return
-            }
-            if (now - lensWatchStart > 1500L) { lensWatchArmed = false; lifeLog("lens watch timeout"); return }
-            binding.root.postDelayed(this, 25)
+    private val camZoomCommit = Runnable {
+        val r = pendingCamZoom ?: return@Runnable
+        pendingCamZoom = null
+        applyZoomRaw(r, force = true)
+        bridgeTarget = r
+        bridgeActive = true
+    }
+
+    /** 相机真的切到目标比例/目标镜头后，撤掉 GPU 补偿：构图不变，画质回到原生 */
+    private fun onCameraState(appliedZ: Float, phys: String?) {
+        if (!bridgeActive) return
+        val expectPhys = when {
+            bridgeTarget < 0.95f -> "3"
+            bridgeTarget < 2.4f -> "2"
+            bridgeTarget < 5.2f -> "4"
+            else -> "5"
+        }
+        if ((phys == null || phys == expectPhys) && appliedZ >= bridgeTarget * 0.97f) {
+            bridgeActive = false
+            renderer.previewZoom = 1f
         }
     }
 
-    /** 只把变焦比写进捕获请求（force=true 时即使数值相同也下发，保证平台收到新比例） */
+    /** 只把变焦比写进捕获请求（force=true 时即使数值相同也下发） */
     private fun applyZoomRaw(target: Float, force: Boolean = false) {
-        if (!force && !rawZoomWrite && kotlin.math.abs(target - appliedZoom) < 0.01f) return
+        if (!force && kotlin.math.abs(target - appliedZoom) < 0.01f) return
         appliedZoom = target
         engine?.setZoom(target)
     }
@@ -787,6 +787,7 @@ class MainActivity : AppCompatActivity() {
         if (engine != null) return
         val e = com.doubleexposure.camera.Camera2Engine(this)
         engine = e
+        e.onAppliedState = { z, phys -> runOnUiThread { onCameraState(z, phys) } }
         e.listener = object : com.doubleexposure.camera.Camera2Engine.Listener {
             override fun onReady(
                 previewW: Int,
@@ -904,9 +905,10 @@ class MainActivity : AppCompatActivity() {
     private var shutterSound: MediaActionSound? = null
 
     @Volatile private var lastFrameAt = 0L
-    private var lensWatchStart = 0L
-    private var lensWatchArmed = false
-    private var lensFreezeSeen = false
+    private var bridgeActive = false
+    private var bridgeTarget = 1f
+    private var pendingCamZoom: Float? = null
+    private var stateLogCount = 0
 
     /** MediaActionSound.SOUND_TYPE_SHUTTER 的常量值（0），直接引用常量在某些 SDK 版本下解析失败 */
     private val SHUTTER_SOUND = 0
@@ -928,6 +930,11 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun onShutter() {
+        pendingCamZoom?.let { r ->
+            pendingCamZoom = null
+            binding.root.removeCallbacks(camZoomCommit)
+            applyZoomRaw(r, force = true)
+        }
         if (!cameraReady) {
             lifeLog("shutter ignored cameraReady=false")
             if (engine == null) {
