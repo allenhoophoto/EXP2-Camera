@@ -69,6 +69,13 @@ vec3 blurSample(vec2 uv) {
     return acc / 9.0;
 }
 
+float lumaMask(vec3 c) {
+    float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float t = clamp((L - 0.55) / 0.40, 0.0, 1.0);
+    float s = t * t * (3.0 - 2.0 * t);
+    return 1.0 - 0.65 * s;
+}
+
 void main() {
     vec2 cuv = (vCamUV - 0.5) / max(uPreviewZoom, 1.0) + 0.5;
     vec3 cam = blurSample(cuv);
@@ -78,7 +85,7 @@ void main() {
         vec2 ouv = (vOverlayUV - 0.5 - uOffset) / uZoom + 0.5;
         if (ouv.x >= 0.0 && ouv.x <= 1.0 && ouv.y >= 0.0 && ouv.y <= 1.0) {
             vec3 over = texture2D(uTexOverlay, ouv).rgb;
-            color = mix(cam, blendColor(uBlendMode, cam, over), uAlpha);
+            color = mix(cam, blendColor(uBlendMode, cam, over), uAlpha * lumaMask(cam));
         }
     }
 

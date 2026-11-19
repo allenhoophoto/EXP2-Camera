@@ -35,7 +35,9 @@ object WorkStore {
         alpha: Float,
         zoom: Float,
         offsetX: Float,
-        offsetY: Float
+        offsetY: Float,
+        alignX: Float = 0f,
+        alignY: Float = 0f
     ): Work? = runCatching {
         val id = System.currentTimeMillis().toString()
         val dir = File(root(ctx), id).apply { mkdirs() }
@@ -43,7 +45,7 @@ object WorkStore {
         writeJpeg(File(dir, "overlay.jpg"), overlay)
         writeJpeg(File(dir, "composite.jpg"), composite)
         File(dir, "meta.txt").writeText(
-            "mode=$mode\nalpha=$alpha\nzoom=$zoom\nox=$offsetX\noy=$offsetY"
+            "mode=$mode\nalpha=$alpha\nzoom=$zoom\nox=$offsetX\noy=$offsetY\nax=$alignX\nay=$alignY"
         )
         File(root(ctx), "last.txt").writeText(id)
         // 只保留最近 20 个作品，避免无限占用空间
@@ -68,7 +70,7 @@ object WorkStore {
         val overlay = File(dir, "overlay.jpg")
         val composite = File(dir, "composite.jpg")
         if (!base.exists() || !overlay.exists() || !composite.exists()) return null
-        var mode = 0; var alpha = 0.5f; var zoom = 1f; var ox = 0f; var oy = 0f
+        var mode = 0; var alpha = 0.5f; var zoom = 1f; var ox = 0f; var oy = 0f; var ax = 0f; var ay = 0f
         runCatching {
             File(dir, "meta.txt").readLines().forEach { line ->
                 val k = line.substringBefore('='); val v = line.substringAfter('=')
@@ -78,6 +80,8 @@ object WorkStore {
                     "zoom" -> zoom = v.toFloatOrNull() ?: 1f
                     "ox" -> ox = v.toFloatOrNull() ?: 0f
                     "oy" -> oy = v.toFloatOrNull() ?: 0f
+                    "ax" -> ax = v.toFloatOrNull() ?: 0f
+                    "ay" -> ay = v.toFloatOrNull() ?: 0f
                 }
             }
         }

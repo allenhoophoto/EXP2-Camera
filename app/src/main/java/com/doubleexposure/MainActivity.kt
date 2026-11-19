@@ -186,6 +186,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         binding = ActivityMainBinding.inflate(layoutInflater)
         
         setContentView(binding.root)
@@ -1315,11 +1316,15 @@ class MainActivity : AppCompatActivity() {
         binding.alphaPanel.visibility = View.VISIBLE
         // 合成走 CPU + IO 线程：不占 GL/主线程，取景不会冻住
         ioExecutor.execute {
+            val t0 = System.currentTimeMillis()
             val result = PhotoBlender.blend(base, overlay, mode, alpha, zoom, offsetX, offsetY)
+            lifeLog("blend align=" + PhotoBlender.lastAlignX + "," + PhotoBlender.lastAlignY +
+                    " cost=" + (System.currentTimeMillis() - t0) + "ms")
             if (result != null) {
                 // 保留两张原图与配方，供相册里的蒙版再编辑
                 com.doubleexposure.util.WorkStore.saveWork(
-                    applicationContext, base, overlay, result, mode, alpha, zoom, offsetX, offsetY
+                    applicationContext, base, overlay, result, mode, alpha, zoom, offsetX, offsetY,
+                    PhotoBlender.lastAlignX, PhotoBlender.lastAlignY
                 )
                 resultBitmap = result
                 runOnUiThread { showThumbnail(result) }
