@@ -76,18 +76,40 @@ float lumaMask(vec3 c) {
     return 1.0 - 0.65 * s;
 }
 
+// 取景只用不锐化的原始采样，保证预览与成片是同一份像素
+vec3 plainSample(vec2 uv) {
+    if (uBlur <= 0.01) return texture2D(uTexCamera, uv).rgb;
+    vec2 d = uTexel * uBlur;
+    vec3 acc = texture2D(uTexCamera, uv).rgb;
+    acc += texture2D(uTexCamera, uv + vec2(d.x, 0.0)).rgb;
+    acc += texture2D(uTexCamera, uv - vec2(d.x, 0.0)).rgb;
+    acc += texture2D(uTexCamera, uv + vec2(0.0, d.y)).rgb;
+    acc += texture2D(uTexCamera, uv - vec2(0.0, d.y)).rgb;
+    acc += texture2D(uTexCamera, uv + d).rgb;
+    acc += texture2D(uTexCamera, uv - d).rgb;
+    acc += texture2D(uTexCamera, uv + vec2(d.x, -d.y)).rgb;
+    acc += texture2D(uTexCamera, uv + vec2(-d.x, d.y)).rgb;
+    return acc / 9.0;
+}
+
 void main() {
     vec2 cuv = (vCamUV - 0.5) / max(uPreviewZoom, 1.0) + 0.5;
-    vec3 cam = blurSample(cuv);
-    vec3 color = cam;
 
     if (uHasOverlay > 0.5) {
+        // uTexOverlay 存的是第一张（成片里的底图 base），实时画面是第二张。
+        // 成片是 mix(底图, 第二张)，预览必须同序：底=第一张，源=第二张，蒙版也按第一张算。
+        vec3 live = plainSample(cuv);
         vec2 ouv = (vOverlayUV - 0.5 - uOffset) / uZoom + 0.5;
         if (ouv.x >= 0.0 && ouv.x <= 1.0 && ouv.y >= 0.0 && ouv.y <= 1.0) {
-            vec3 over = texture2D(uTexOverlay, ouv).rgb;
-            color = mix(cam, blendColor(uBlendMode, cam, over), uAlpha * lumaMask(cam));
+            vec3 baseShot = texture2D(uTexOverlay, ouv).rgb;
+            gl_FragColor = vec4(mix(baseShot,
+                                   blendColor(uBlendMode, baseShot, live),
+                                   uAlpha * lumaMask(baseShot)), 1.0);
+            return;
         }
+        gl_FragColor = vec4(live, 1.0);
+        return;
     }
 
-    gl_FragColor = vec4(color, 1.0);
+    gl_FragColor = vec4(blurSample(cuv), 1.0);
 }
