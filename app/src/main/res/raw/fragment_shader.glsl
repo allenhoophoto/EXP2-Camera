@@ -24,11 +24,16 @@ vec3 blendColor(float mode, vec3 b, vec3 o) {
         return mix(2.0 * b * o + b * b * (1.0 - 2.0 * o),
                    sqrt(b) * (2.0 * o - 1.0) + 2.0 * b * (1.0 - o),
                    step(0.5, o));
+    } else if (mode < 5.5) {
+        return max(b, o);
+    } else if (mode < 6.5) {
+        return min(b, o);
+    } else if (mode < 8.5) {
+        return mix(2.0 * b * o, 1.0 - 2.0 * (1.0 - b) * (1.0 - o), step(0.5, b));
+    } else if (mode < 9.5) {
+        return clamp(b + o * 0.5, 0.0, 1.0);
     } else {
-        // 叠加
-        vec3 lo = 2.0 * b * o;
-        vec3 hi = 1.0 - 2.0 * (1.0 - b) * (1.0 - o);
-        return mix(lo, hi, step(0.5, b));
+        return (b + o) * 0.5;
     }
 }
 

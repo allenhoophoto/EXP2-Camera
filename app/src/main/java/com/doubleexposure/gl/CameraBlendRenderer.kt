@@ -57,7 +57,7 @@ class CameraBlendRenderer(private val context: Context) : GLSurfaceView.Renderer
     @Volatile
     var alpha = 0.55f
 
-    /** 0 正常、1 滤色、2 正片叠底、3 柔光、4 叠加 */
+    /** 0 正常、1 滤色、2 正片叠底、3 柔光、4 叠加、5 变亮、6 深色、7 颜色加深、8 强光、9 加法、10 平均 */
     @Volatile
     var blendMode = 0
 

@@ -137,9 +137,10 @@ class MainActivity : AppCompatActivity() {
 
     private var gridOn = true
 
-    // 顺序：以「正常」为基准，左侧 正片叠底/滤色/柔光，右侧 叠加/变亮/深色/颜色加深
-    // 正常固定在正中（第 5 个），左右各排 4 个，切换时始终居中在快门上方
+    // 顺序：以「正常」为基准左右排开，正常固定在正中，切换时始终居中在快门上方
+    // 9 加法（胶片累积）、10 平均；其余为既有 PS 混合模式
     private val modeEntries = listOf(
+        9 to "加法",
         2 to "正片叠底",
         1 to "滤色",
         4 to "叠加",
@@ -148,7 +149,8 @@ class MainActivity : AppCompatActivity() {
         8 to "强光",
         5 to "变亮",
         6 to "深色",
-        7 to "颜色加深"
+        7 to "颜色加深",
+        10 to "平均"
     )
     private val modeViews = mutableListOf<TextView>()
 
@@ -1242,6 +1244,8 @@ class MainActivity : AppCompatActivity() {
                 renderer.setOverlayBitmap(previewCopy(bitmap))
                 renderer.resetTransform()
                 showThumbnail(bitmap)
+                // 第二张沿用第一张的测光与白平衡（AE/AWB 锁定）
+                setAeLock(true)
             }
 
             STAGE_SECOND -> {
@@ -1312,6 +1316,7 @@ class MainActivity : AppCompatActivity() {
         renderer.setOverlayBitmap(null)
         renderer.resetTransform()
         stage = STAGE_FIRST
+        setAeLock(false)
         updateUi()
         binding.alphaPanel.visibility = View.VISIBLE
         // 合成走 CPU + IO 线程：不占 GL/主线程，取景不会冻住
@@ -1443,6 +1448,7 @@ class MainActivity : AppCompatActivity() {
         resultBitmap = null
         renderer.setOverlayBitmap(null)
         renderer.resetTransform()
+        setAeLock(false)
         binding.ivThumb.setImageBitmap(null)
         binding.ivThumb.visibility = View.GONE
         binding.tvPlus.visibility = View.VISIBLE

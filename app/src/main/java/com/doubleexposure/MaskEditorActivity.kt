@@ -61,8 +61,8 @@ class MaskEditorActivity : AppCompatActivity() {
     private var brushTicks = 0.3f
 
     private val modeEntries = listOf(
-        2 to "正片叠底", 1 to "滤色", 4 to "叠加", 3 to "柔光", 0 to "正常",
-        8 to "强光", 5 to "变亮", 6 to "深色", 7 to "颜色加深"
+        9 to "加法", 2 to "正片叠底", 1 to "滤色", 4 to "叠加", 3 to "柔光", 0 to "正常",
+        8 to "强光", 5 to "变亮", 6 to "深色", 7 to "颜色加深", 10 to "平均"
     )
 
     private val categories: List<Pair<String, List<String>>> = listOf(

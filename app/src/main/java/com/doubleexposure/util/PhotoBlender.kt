@@ -118,6 +118,8 @@ object PhotoBlender {
                 (1f - (1f - o) / denom).coerceIn(0f, 1f)
             }
             8 -> if (o >= 0.5f) 1f - 2f * (1f - o) * (1f - b) else 2f * o * b   // 强光
+            9 -> Math.min(1f, b + o * 0.5f)                                  // 加法：第二张 -1EV 折半后亮度累加，高光截白
+            10 -> (b + o) * 0.5f                                             // 平均
             else -> o
         }
         val mixed = b + (blended - b) * alpha

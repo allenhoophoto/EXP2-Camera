@@ -37,11 +37,17 @@ vec3 blendColor(float mode, vec3 b, vec3 o) {
     } else if (mode < 7.5) {
         vec3 denom = max(b, vec3(0.004));
         return clamp(1.0 - (1.0 - o) / denom, 0.0, 1.0);   // 颜色加深
-    } else {
+    } else if (mode < 8.5) {
         // 强光：以底图为基准，底图过半个区提亮、过暗半区压暗
         vec3 lo = 2.0 * o * b;
         vec3 hi = 1.0 - 2.0 * (1.0 - o) * (1.0 - b);
         return mix(lo, hi, step(0.5, o));
+    } else if (mode < 9.5) {
+        // 加法（胶片累积）：第二张先按 -1EV 折半，再亮度相加，高光截白
+        return clamp(b + o * 0.5, 0.0, 1.0);
+    } else {
+        // 平均
+        return (b + o) * 0.5;
     }
 }
 

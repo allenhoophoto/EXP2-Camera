@@ -87,6 +87,8 @@ object MaskBlender {
                 (1f - (1f - o) / denom).coerceIn(0f, 1f)
             }
             8 -> if (o >= 0.5f) 1f - 2f * (1f - o) * (1f - b) else 2f * o * b
+            9 -> Math.min(1f, b + o * 0.5f)
+            10 -> (b + o) * 0.5f
             else -> o
         }
         val mixed = b + (blended - b) * alpha
