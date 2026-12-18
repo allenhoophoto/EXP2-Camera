@@ -998,7 +998,7 @@ class MainActivity : AppCompatActivity() {
                 lifeLog("onError " + msg)
                 cameraReady = false
                 // 相机被系统占用或临时不可用时自动重试，避免停在黑屏死界面上
-                if (errorRetry < 3 && !isFinishing && !isDestroyed) {
+                if (errorRetry < MAX_CAMERA_ERROR_RETRIES && !isFinishing && !isDestroyed) {
                     errorRetry++
                     binding.root.postDelayed({
                         if (engine === e && !cameraReady) {
@@ -1649,6 +1649,9 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        /** 相机引擎彻底失败后的外层恢复次数。成功出帧后会清零。 */
+        private const val MAX_CAMERA_ERROR_RETRIES = 5
+
         const val PERISCOPE_ID = "5"
         const val PERISCOPE_EQUIV = 5.734f
 

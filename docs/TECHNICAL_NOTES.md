@@ -44,8 +44,9 @@ adb shell "run-as com.doubleexposure rm -f files/engine.txt"   # 注意要整体
 ### Camera2Engine 关键点
 - `switchLens`：**严格串行** close → open；异步并发关闭会导致卡死（已验证，勿回退）。
 - `closeInternal`：先把 `session/device/jpegReader/request` 置空再 close。
-- `openInternal`：4:3 预览尺寸优先、`maxJpeg` 取最大 JPEG 尺寸、1.5s 看门狗（`openGen` 代际号 + `wdRetries` 最多 2 次）。
+- `openInternal`：4:3 预览尺寸优先、`maxJpeg` 取最大 JPEG 尺寸、1.5s 看门狗（`openGen` 代际号 + 最多 5 次重连；会话成功后重置计数）。
 - `onDisconnected / onError` 都有 `cam !== device` 守卫，避免关旧相机时误触发重连。
+- 相机错误由引擎与 `MainActivity` 两层最多各恢复 5 次；看门狗耗尽后会回调错误交给外层恢复，不再静默停在黑屏。
 - 重开后会按字段重新下发 zoom / EV / torch。
 
 ## 四、已知事实与坑

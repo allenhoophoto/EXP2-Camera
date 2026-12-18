@@ -24,6 +24,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class Camera2Engine(context: Context, private val forcedCameraId: String? = null) {
 
+    private companion object {
+        /** 单次相机故障最多自动重试次数。成功建会话后会重新计数。 */
+        const val MAX_RECONNECT_RETRIES = 5
+    }
+
     private val appContext = context.applicationContext
 
     interface Listener {
@@ -227,15 +232,18 @@ class Camera2Engine(context: Context, private val forcedCameraId: String? = null
 
         jpegReader = ImageReader.newInstance(maxJpeg.width, maxJpeg.height, ImageFormat.JPEG, 3)
 
-        // 看门狗：1.5s 内没建好会话就自己重开一次，避免切换后卡在黑屏
+        // 看门狗：1.5s 内没建好会话就自动重开，避免切换后卡在黑屏
         val gen = ++openGen
         val watchdogCamId = id
         bg?.postDelayed({
-            if (openGen == gen && session == null && wdRetries < 2) {
+            if (openGen == gen && session == null && wdRetries < MAX_RECONNECT_RETRIES) {
                 wdRetries++
                 runCatching { log("open timeout, retry " + watchdogCamId) }
                 openRetries = 0
                 openInternal(wantPreviewW, wantPreviewH, onStarted)
+            } else if (openGen == gen && session == null) {
+                runCatching { log("open timeout, retries exhausted " + watchdogCamId) }
+                main.post { listener?.onError("open timeout") }
             }
         }, 1500)
 
@@ -251,6 +259,7 @@ class Camera2Engine(context: Context, private val forcedCameraId: String? = null
                             session = s
                             openGen++
                             openRetries = 0
+                            wdRetries = 0
                             val b = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                             previewSurface?.let { b.addTarget(it) }
                             b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
@@ -280,9 +289,11 @@ class Camera2Engine(context: Context, private val forcedCameraId: String? = null
                 override fun onDisconnected(cam: CameraDevice) {
                     log("disconnected")
                     if (cam !== device) return
-                    if (openRetries < 2) {
+                    if (openRetries < MAX_RECONNECT_RETRIES) {
                         openRetries++
                         bg?.postDelayed({ openInternal(openW, openH, lastOnStarted ?: {}) }, 500)
+                    } else {
+                        main.post { listener?.onError("camera disconnected") }
                     }
                 }
 
@@ -290,7 +301,7 @@ class Camera2Engine(context: Context, private val forcedCameraId: String? = null
                     log("device error " + error)
                     if (cam !== device) return
                     // 相机被占用 / 数量超限 / 短暂不可用都重连
-                    if ((error == 1 || error == 2 || error == 3) && openRetries < 3) {
+                    if ((error == 1 || error == 2 || error == 3) && openRetries < MAX_RECONNECT_RETRIES) {
                         openRetries++
                         bg?.postDelayed({
                             runCatching { cam.close() }
