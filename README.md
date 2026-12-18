@@ -2,6 +2,11 @@
 
 一台只做一件事的安卓相机：**分两次曝光，把两张画面叠成一张**。
 
+[![最新版本](https://img.shields.io/github/v/release/allenhoophoto/EXP2-Camera?label=%E4%B8%8B%E8%BD%BD&color=black)](https://github.com/allenhoophoto/EXP2-Camera/releases/latest)
+[![许可](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+不想编译？直接下 [最新 APK](https://github.com/allenhoophoto/EXP2-Camera/releases/latest) 装到手机（debug 签名，自用/测试）。
+
 拍完第一张后画面定格，你可以在同一场景里移动机位、换前景、找明暗关系，再拍第二张——两张自动配准、按混合模式和叠加强度合成为一张成片。走的是胶片多重曝光的思路，不是后期滤镜。
 
 ## 功能
