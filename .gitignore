@@ -1,6 +1,31 @@
+# Android / Gradle 构建产物
 build/
 .gradle/
+.cxx/
+captures/
+
+# 本地环境与 IDE
 local.properties
 .idea/
 *.iml
+*.hprof
 .DS_Store
+
+# 签名材料：绝对不能进仓库
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+*.p12
+*.pem
+
+# 打包产物（release 包另行分发，不进 Git）
+*.apk
+*.aab
+*.apk.idsig
+*.zip
+
+# 开发期归档目录（保留在本地）
+screenshots/
+docs/releases/
+docs/backup/

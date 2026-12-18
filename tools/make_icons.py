@@ -2,7 +2,8 @@
 """生成双重曝光 App 图标（两个交叠的半透明圆环，象征双重曝光）。"""
 import os, struct, zlib, math
 
-ROOT = "/Users/hdx/AndroidStudioProjects/DoubleExposureApp/app/src/main/res"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(_HERE, "..", "app", "src", "main", "res"))
 SIZES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 
 

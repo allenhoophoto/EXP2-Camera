@@ -3,7 +3,7 @@
 ## 一、构建与装机
 
 ```bash
-cd /Users/hdx/AndroidStudioProjects/DoubleExposureApp
+cd 项目根目录
 JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew assembleDebug
 export PATH="$HOME/Library/Android/sdk/platform-tools:$PATH"   # 必须，否则 adb: command not found
 adb install -r app/build/outputs/apk/debug/app-debug.apk
